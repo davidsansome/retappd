@@ -168,7 +168,8 @@ struct RootTabs: View {
                 async let f: Void = feed.refresh()
                 async let p: Void = profile.refresh()
                 async let v: Void = CheckInOptions.shared.loadRecentVenues(username: username)
-                _ = await (f, p, v)
+                async let r: Void = CheckInOptions.shared.reloadRecentlyTagged()
+                _ = await (f, p, v, r)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .checkinDeleted)) { n in

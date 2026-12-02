@@ -46,6 +46,7 @@ final class CheckInOptions {
     /// hidden until a load that started afterwards completes.
     private var removedIDs: [Int: Int] = [:]
     private var loadGeneration = 0
+    private var recentGeneration = 0
     private var hiddenIDs: Set<Int> { removingIDs.union(removedIDs.keys) }
     /// Every change to who is on the friends list (removal or accepted request), so a load that
     /// spans one knows the pages it cached may be out of date.
@@ -77,8 +78,11 @@ final class CheckInOptions {
     enum RequestAnswer { case accept, reject }
     /// Loads the pending requests, calling `onCached` first with a cached copy if there is one.
     typealias RequestsFetch = @MainActor (_ onCached: ([Friend]) -> Void) async throws -> [Friend]
+    /// Loads recently tagged friends, calling `onCached` first with a cached copy if there is one.
+    typealias RecentlyTaggedFetch = @MainActor (_ onCached: ([User]) -> Void) async throws -> [User]
     @ObservationIgnored private let cachedPage: FriendPager.Fetch
     @ObservationIgnored private let networkPage: FriendPager.Fetch
+    @ObservationIgnored private let fetchRecentlyTagged: RecentlyTaggedFetch
     @ObservationIgnored private let sendRemoval: (Int) async throws -> Void
     @ObservationIgnored private let clearFriendCaches: () async -> Void
     @ObservationIgnored private let fetchRequests: RequestsFetch
@@ -89,6 +93,10 @@ final class CheckInOptions {
         recentlyTagged: [User] = [],
         cachedPage: @escaping FriendPager.Fetch = FriendPager.cachedPage,
         networkPage: @escaping FriendPager.Fetch = FriendPager.networkPage,
+        fetchRecentlyTagged: @escaping RecentlyTaggedFetch = { onCached in
+            try await cacheThenNetwork(.recentlyTagged, as: UserList.self,
+                                       onCached: { onCached($0.users) }).users
+        },
         sendRemoval: @escaping (Int) async throws -> Void = { uid in
             _ = try await UntappdAPI.shared.fetch(.removeFriend(uid), as: FriendActionResult.self)
         },
@@ -108,6 +116,7 @@ final class CheckInOptions {
         self.recentlyTagged = recentlyTagged
         self.cachedPage = cachedPage
         self.networkPage = networkPage
+        self.fetchRecentlyTagged = fetchRecentlyTagged
         self.sendRemoval = sendRemoval
         self.clearFriendCaches = clearFriendCaches
         self.fetchRequests = fetchRequests
@@ -149,6 +158,7 @@ final class CheckInOptions {
         loadTask = nil
         loadingFriends = false
         loadGeneration += 1
+        recentGeneration += 1
         loadedFriends = false
         loadedRecent = false
         friends = []
@@ -391,16 +401,25 @@ final class CheckInOptions {
 
     private func loadRecentIfNeeded() async {
         guard !loadedRecent else { return }
-        let generation = loadGeneration
+        await loadRecent()
+    }
+
+    /// Reloads recently tagged friends from cache then network (e.g. after a check-in).
+    func reloadRecentlyTagged() async {
+        await loadRecent()
+    }
+
+    private func loadRecent() async {
+        recentGeneration += 1
+        let generation = recentGeneration
         loadedRecent = true
-        if let r = try? await cacheThenNetwork(.recentlyTagged, as: UserList.self,
-                                               onCached: {
-                                                   guard generation == self.loadGeneration else { return }
-                                                   recentlyTagged = dedupe($0.users)
-                                               }) {
-            guard generation == loadGeneration else { return }
-            recentlyTagged = dedupe(r.users)
-        } else if generation == loadGeneration && recentlyTagged.isEmpty {
+        let apply = { (users: [User]) in
+            guard generation == self.recentGeneration else { return }
+            self.recentlyTagged = self.dedupe(users)
+        }
+        if let users = try? await fetchRecentlyTagged(apply) {
+            apply(users)
+        } else if generation == recentGeneration && recentlyTagged.isEmpty {
             loadedRecent = false
         }
     }

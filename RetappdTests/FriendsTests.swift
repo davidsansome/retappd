@@ -591,4 +591,102 @@ final class FriendsTests: XCTestCase {
         await store.reloadFriends()
         XCTAssertEqual(store.friends.map(\.id), [1, 2, 3])
     }
+
+    @MainActor
+    func testLoadFriendsPopulatesRecentlyTaggedAlongsideFriendsLoad() async throws {
+        let all = (1...6).map { makeFriend($0) }
+        let recent = [all[4].user, all[2].user]
+        let gate = Gate()
+
+        let store = CheckInOptions(
+            cachedPage: { _, _ in throw FriendPager.CacheMiss() },
+            networkPage: { offset, limit in
+                FriendPage(friends: Array(all.dropFirst(offset).prefix(limit)), found: all.count)
+            },
+            fetchRecentlyTagged: { _ in
+                try await gate.wait()
+                return recent
+            },
+            sendRemoval: { _ in },
+            clearFriendCaches: {},
+            fetchRequests: { _ in [] },
+            sendAnswer: { _, _ in },
+            clearRequestsCache: {}
+        )
+
+        let load = Task { await store.loadFriends() }
+        await gate.untilWaiting()
+        // All-friends paging has already incremented `loadGeneration`; releasing recentlyTagged
+        // must still populate `recentlyTagged` and put those friends first in suggestions.
+        gate.release()
+        await load.value
+
+        XCTAssertEqual(store.recentlyTagged.map(\.id), [5, 3])
+        XCTAssertEqual(store.suggestedFriends(limit: 4).map(\.id), [5, 3, 1, 2])
+    }
+
+    @MainActor
+    func testResetForSignOutIgnoresInFlightRecentlyTaggedLoad() async throws {
+        let all = (1...3).map { makeFriend($0) }
+        let gate = Gate()
+        var gateNext = true
+        var serverRecent = [all[2].user]
+
+        let store = CheckInOptions(
+            cachedPage: { _, _ in throw FriendPager.CacheMiss() },
+            networkPage: { offset, limit in
+                FriendPage(friends: Array(all.dropFirst(offset).prefix(limit)), found: all.count)
+            },
+            fetchRecentlyTagged: { _ in
+                if gateNext { try await gate.wait() }
+                return serverRecent
+            },
+            sendRemoval: { _ in },
+            clearFriendCaches: {},
+            fetchRequests: { _ in [] },
+            sendAnswer: { _, _ in },
+            clearRequestsCache: {}
+        )
+
+        let load = Task { await store.loadFriends() }
+        await gate.untilWaiting()
+        store.resetForSignOut()
+        gate.release()
+        await load.value
+
+        XCTAssertTrue(store.recentlyTagged.isEmpty)
+
+        // Next account signing in can load its own recently tagged list.
+        gateNext = false
+        serverRecent = [all[1].user]
+        await store.loadFriends()
+        XCTAssertEqual(store.recentlyTagged.map(\.id), [2])
+    }
+
+    @MainActor
+    func testReloadRecentlyTaggedUpdatesAfterInitialLoad() async throws {
+        let all = (1...4).map { makeFriend($0) }
+        var serverRecent = [all[2].user]
+
+        let store = CheckInOptions(
+            cachedPage: { _, _ in throw FriendPager.CacheMiss() },
+            networkPage: { offset, limit in
+                FriendPage(friends: Array(all.dropFirst(offset).prefix(limit)), found: all.count)
+            },
+            fetchRecentlyTagged: { _ in serverRecent },
+            sendRemoval: { _ in },
+            clearFriendCaches: {},
+            fetchRequests: { _ in [] },
+            sendAnswer: { _, _ in },
+            clearRequestsCache: {}
+        )
+
+        await store.loadFriends()
+        XCTAssertEqual(store.recentlyTagged.map(\.id), [3])
+
+        serverRecent = [all[3].user, all[2].user]
+        await store.reloadRecentlyTagged()
+        XCTAssertEqual(store.recentlyTagged.map(\.id), [4, 3])
+        XCTAssertEqual(store.suggestedFriends(limit: 3).map(\.id), [4, 3, 1])
+    }
 }
