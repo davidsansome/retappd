@@ -740,6 +740,27 @@ private extension UIView {
     }
 }
 
+extension View {
+    /// Observes whether an on-screen software keyboard is currently overlapping the window.
+    func onKeyboardVisibilityChange(_ perform: @escaping (Bool) -> Void) -> some View {
+        onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { notification in
+            perform(TaproomKeyboard.isVisible(for: notification))
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
+            perform(TaproomKeyboard.isVisible(for: notification))
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { notification in
+            perform(TaproomKeyboard.isVisible(for: notification))
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            perform(false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            perform(false)
+        }
+    }
+}
+
 /// The app's bottom bar: the tabs on the left and one context action (Search, Scan…) as a dark
 /// button on the right, within thumb reach. It belongs at the bottom of each tab's root screen,
 /// so it slides away with the root when something is pushed, and it steps aside for the keyboard.
@@ -763,21 +784,7 @@ struct TaproomTabBar<Value: Hashable, Action: View>: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { notification in
-            keyboardShown = TaproomKeyboard.isVisible(for: notification)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
-            keyboardShown = TaproomKeyboard.isVisible(for: notification)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { notification in
-            keyboardShown = TaproomKeyboard.isVisible(for: notification)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            keyboardShown = false
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
-            keyboardShown = false
-        }
+        .onKeyboardVisibilityChange { keyboardShown = $0 }
     }
 
     /// On iPad / regular width: a centered floating pill, clear of the window resize grabber.

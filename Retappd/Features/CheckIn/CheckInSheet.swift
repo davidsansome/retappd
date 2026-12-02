@@ -49,6 +49,8 @@ struct CheckInSheet: View {
     @State private var submitted = false
     @State private var error: String?
     @State private var preselectedServing = false
+    @FocusState private var commentFocused: Bool
+    @State private var keyboardShown = false
 
     init(beer: BeerLite, venue: Venue?, onComplete: (() -> Void)? = nil) {
         self.beer = beer
@@ -144,11 +146,18 @@ struct CheckInSheet: View {
                 .padding(.bottom, 16)
                 .frame(maxWidth: .readableContentWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { commentFocused = false }
             }
-            .scrollDismissesKeyboard(.interactively)
+            .scrollDismissesKeyboard(.immediately)
             .foregroundStyle(Taproom.ink)
             .background(Taproom.background)
-            .safeAreaInset(edge: .bottom) { submitButton }
+            .safeAreaInset(edge: .bottom) {
+                if !keyboardShown {
+                    submitButton
+                }
+            }
+            .onKeyboardVisibilityChange { keyboardShown = $0 }
             .navigationTitle(editing == nil ? "Check in" : "Edit checkin")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(Taproom.background, for: .navigationBar)
@@ -160,6 +169,13 @@ struct CheckInSheet: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     TaproomOfflineSwitch().disabled(busy)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { commentFocused = false }
+                        .fontWeight(.semibold)
+                        .tint(Taproom.ink)
+                        .accessibilityIdentifier("checkIn.keyboardDone")
                 }
             }
             .beerAndBreweryDestinations()
@@ -235,7 +251,10 @@ struct CheckInSheet: View {
                 rating: $rating,
                 step: options.ratingStep,
                 pourTrigger: prefillPour,
-                onUserInteraction: { userTouchedRating = true }
+                onUserInteraction: {
+                    userTouchedRating = true
+                    commentFocused = false
+                }
             )
             .frame(width: 112)
             .frame(minHeight: 262)
@@ -337,10 +356,14 @@ struct CheckInSheet: View {
     private var comment: some View {
         VStack(alignment: .leading, spacing: 6) {
             TextField("What did you think?", text: $shout, axis: .vertical)
+                .focused($commentFocused)
                 .lineLimit(2...6)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .taproomCard()
+                .contentShape(RoundedRectangle(cornerRadius: 16))
+                .onTapGesture { commentFocused = true }
+                .accessibilityIdentifier("checkIn.commentField")
             if editing?.comment != nil {
                 Text("Untappd keeps the existing comment if you leave this empty.")
                     .font(.caption).foregroundStyle(Taproom.muted)
@@ -361,7 +384,7 @@ struct CheckInSheet: View {
                 }
                 ForEach(servingChoices) { t in
                     let on = serving?.id == t.id
-                    Button { serving = on ? nil : t } label: {
+                    Button { commentFocused = false; serving = on ? nil : t } label: {
                         HStack(spacing: 5) {
                             ServingIcon(name: t.name, size: 16, color: on ? Taproom.onAmber : Taproom.amber)
                             Text(t.name)
@@ -382,7 +405,7 @@ struct CheckInSheet: View {
         FlowLayout(spacing: 6) {
             ForEach(chipVenues) { v in
                 let on = venue?.id == v.id
-                Button { venue = on ? nil : v } label: {
+                Button { commentFocused = false; venue = on ? nil : v } label: {
                     HStack(spacing: 5) {
                         if v.id == Venue.atHome.id {
                             Image(systemName: "house.fill").font(.caption2)
@@ -393,7 +416,7 @@ struct CheckInSheet: View {
                 .buttonStyle(TaproomChip(on: on))
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
-            Button { showingVenuePicker = true } label: {
+            Button { commentFocused = false; showingVenuePicker = true } label: {
                 Image(systemName: "ellipsis").frame(width: 20)
             }
             .buttonStyle(TaproomChip(on: false))
@@ -405,18 +428,18 @@ struct CheckInSheet: View {
         FlowLayout(spacing: 6) {
             ForEach(chipShops) { v in
                 let on = shop?.id == v.id
-                Button { shop = on ? nil : v; shopLoaded = true } label: {
+                Button { commentFocused = false; shop = on ? nil : v; shopLoaded = true } label: {
                     Text(v.name).lineLimit(1).frame(maxWidth: 200)
                 }
                 .buttonStyle(TaproomChip(on: on))
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
             if chipShops.isEmpty {
-                Button { showingShopPicker = true } label: { Text("+ Add shop") }
+                Button { commentFocused = false; showingShopPicker = true } label: { Text("+ Add shop") }
                     .buttonStyle(TaproomChip(on: false, dashed: true))
                     .disabled(!shopLoaded)
             } else {
-                Button { showingShopPicker = true } label: {
+                Button { commentFocused = false; showingShopPicker = true } label: {
                     Image(systemName: "ellipsis").frame(width: 20)
                 }
                 .buttonStyle(TaproomChip(on: false))
@@ -435,6 +458,7 @@ struct CheckInSheet: View {
             ForEach(suggested + others) { u in
                 let on = tagged.contains { $0.id == u.id }
                 Button {
+                    commentFocused = false
                     if on { tagged.removeAll { $0.id == u.id } } else { tagged.append(u) }
                 } label: {
                     HStack(spacing: 6) {
@@ -473,6 +497,7 @@ struct CheckInSheet: View {
             ForEach(common + others) { f in
                 let on = flavors.contains { $0.id == f.id }
                 Button {
+                    commentFocused = false
                     if on { flavors.removeAll { $0.id == f.id } } else { flavors.append(f) }
                 } label: {
                     HStack(spacing: 5) {
