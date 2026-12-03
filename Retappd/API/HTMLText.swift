@@ -24,8 +24,11 @@ enum HTMLText {
         }
         // Untappd's text is plain text with HTML mixed in, so its own line breaks count. HTML
         // would fold them into spaces; make them `<br>`s first.
+        // libxml2 also takes a `<` that can't start a tag ("3 < 4") as the start of one and drops
+        // the rest of the text; HTML5 says it's text, so escape it.
         let html = text.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\n", with: "<br>")
+            .replacingOccurrences(of: "<(?![A-Za-z/!?])", with: "&lt;", options: .regularExpression)
         let options = HTML_PARSE_RECOVER.rawValue | HTML_PARSE_NOERROR.rawValue
             | HTML_PARSE_NOWARNING.rawValue | HTML_PARSE_NONET.rawValue
         let doc = html.withCString { htmlReadMemory($0, Int32(html.utf8.count), nil, "UTF-8", Int32(options)) }
