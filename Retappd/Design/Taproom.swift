@@ -539,8 +539,8 @@ struct TaproomLinkRow<Label: View>: View {
 }
 
 /// A search field on the page: a card with a magnifying glass, an optional trailing accessory
-/// (e.g. Discover's barcode scan button), and a Cancel button while it's in use. `focusRequests`
-/// focuses it each time it goes up (e.g. from the tab bar's Search).
+/// (e.g. Discover's barcode scan button) shown until you type, and a Cancel button while it's
+/// in use. `focusRequests` focuses it each time it goes up (e.g. from the tab bar's Search).
 struct TaproomSearchField<Trailing: View>: View {
     @Binding var text: String
     let prompt: String
@@ -593,17 +593,21 @@ struct TaproomSearchField<Trailing: View>: View {
             .contentShape(RoundedRectangle(cornerRadius: 16))
             .onTapGesture { focused = true }
 
+            // The accessory stays while the field is focused but empty, so arriving from the tab
+            // bar's Search (which focuses the field) still offers it. It goes once you type.
+            if text.isEmpty {
+                trailing
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
             if focused || !text.isEmpty {
                 Button("Cancel") { text = ""; focused = false }
                     .font(.body.weight(.medium))
                     .foregroundStyle(Taproom.ink)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else {
-                trailing
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .animation(.snappy(duration: 0.2), value: focused || !text.isEmpty)
+        .animation(.snappy(duration: 0.2), value: focused)
+        .animation(.snappy(duration: 0.2), value: text.isEmpty)
         .task(id: focusRequests) {
             guard focusRequests > handledRequests else { return }
             handledRequests = focusRequests
