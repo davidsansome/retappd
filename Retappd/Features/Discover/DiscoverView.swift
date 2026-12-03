@@ -6,6 +6,7 @@ struct DiscoverView: View {
     /// Bumped by the tab bar's Search button.
     var searchRequests = 0
     @Environment(LocationProvider.self) private var location
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
     @State private var scanning = false
     @State private var scannedBeer: BeerLite?
@@ -109,10 +110,18 @@ struct DiscoverView: View {
                     Spacer()
                     TaproomOfflineSwitch()
                 }
-                TaproomSearchField(text: $query, prompt: "Beers or venues", focusRequests: searchRequests) {
+                TaproomSearchField(text: $query, prompt: "Beers or venues", focusRequests: searchRequests) { inUse in
                     Button { scanning = true } label: {
-                        Image(systemName: "barcode.viewfinder")
-                            .font(.system(size: 20, weight: .medium))
+                        HStack(spacing: 6) {
+                            Image(systemName: "barcode.viewfinder")
+                                .font(.system(size: 20, weight: .medium))
+                            // Titled while there's room, so it reads as a way to search; the
+                            // keyboard's Cancel needs the space once the field is in use.
+                            if !inUse && !dynamicTypeSize.isAccessibilitySize {
+                                Text("Scan")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                        }
                     }
                     .buttonStyle(TaproomSearchAccessoryButton())
                     .accessibilityLabel("Scan")

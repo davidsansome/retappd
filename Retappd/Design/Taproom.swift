@@ -549,7 +549,8 @@ struct TaproomSearchField<Trailing: View>: View {
     var systemImage = "magnifyingglass"
     var capitalization: TextInputAutocapitalization = .never
     var fieldIdentifier: String? = nil
-    let trailing: Trailing
+    /// Given whether the field is in use (focused or holding text), so it can shrink to an icon.
+    let trailing: (Bool) -> Trailing
     @FocusState private var focused: Bool
     @State private var handledRequests = 0
 
@@ -560,7 +561,7 @@ struct TaproomSearchField<Trailing: View>: View {
         systemImage: String = "magnifyingglass",
         capitalization: TextInputAutocapitalization = .never,
         fieldIdentifier: String? = nil,
-        @ViewBuilder trailing: () -> Trailing
+        @ViewBuilder trailing: @escaping (_ inUse: Bool) -> Trailing
     ) {
         self._text = text
         self.prompt = prompt
@@ -568,7 +569,7 @@ struct TaproomSearchField<Trailing: View>: View {
         self.systemImage = systemImage
         self.capitalization = capitalization
         self.fieldIdentifier = fieldIdentifier
-        self.trailing = trailing()
+        self.trailing = trailing
     }
 
     var body: some View {
@@ -596,7 +597,7 @@ struct TaproomSearchField<Trailing: View>: View {
             // The accessory stays while the field is focused but empty, so arriving from the tab
             // bar's Search (which focuses the field) still offers it. It goes once you type.
             if text.isEmpty {
-                trailing
+                trailing(focused)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
             if focused || !text.isEmpty {
@@ -635,21 +636,24 @@ extension TaproomSearchField where Trailing == EmptyView {
             systemImage: systemImage,
             capitalization: capitalization,
             fieldIdentifier: fieldIdentifier
-        ) {
+        ) { _ in
             EmptyView()
         }
     }
 }
 
-/// A square icon-only button matching `TaproomSearchField`'s height (44pt) and rounded card
-/// geometry, for an action placed beside a search field (e.g. Discover's barcode scanner).
+/// A card-style button matching `TaproomSearchField`'s height (44pt) and rounded corners, for an
+/// action placed beside a search field (e.g. Discover's barcode scanner). At least 44pt wide: an
+/// icon alone makes it square, an icon and a short title make it a pill.
 struct TaproomSearchAccessoryButton: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(Taproom.ink)
-            .frame(width: 44, height: 44)
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .frame(minWidth: 44, minHeight: 44, maxHeight: 44)
             .background(Taproom.card, in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Taproom.border))
             .contentShape(RoundedRectangle(cornerRadius: 16))
