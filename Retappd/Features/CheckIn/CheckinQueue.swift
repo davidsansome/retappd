@@ -89,6 +89,15 @@ struct QueuedCheckin: Codable, Identifiable, Equatable {
         if case .edit = kind { return true }
         return false
     }
+
+    var activeStatusText: String {
+        switch phase {
+        case .uploadingPhoto, .completingPhoto:
+            "Uploading photo for \(beerName)…"
+        case .preparing, .submittingCheckin, .failed:
+            isEdit ? "Saving \(beerName)…" : "Checking in \(beerName)…"
+        }
+    }
 }
 
 struct CheckinCompletedToast: Identifiable, Equatable {

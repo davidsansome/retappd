@@ -119,4 +119,60 @@ final class ToastPartnerTests: XCTestCase {
             hasFirstResponder: false
         ))
     }
+
+    func testKeyboardVisibleHeightSubtractsSafeAreaAndRejectsSpuriousFrames() {
+        let window = CGRect(x: 0, y: 0, width: 402, height: 874)
+        // Normal on-screen keyboard overlapping bottom 336pt with 34pt bottom safe area.
+        XCTAssertEqual(
+            TaproomKeyboard.visibleHeight(
+                endFrame: CGRect(x: 0, y: 538, width: 402, height: 336),
+                in: window,
+                safeAreaBottom: 34,
+                isLocal: true,
+                hasFirstResponder: true
+            ),
+            302
+        )
+        // Off-screen keyboard returns 0.
+        XCTAssertEqual(
+            TaproomKeyboard.visibleHeight(
+                endFrame: CGRect(x: 0, y: 874, width: 402, height: 336),
+                in: window,
+                safeAreaBottom: 34,
+                isLocal: true
+            ),
+            0
+        )
+        // Non-local or no first responder returns 0.
+        XCTAssertEqual(
+            TaproomKeyboard.visibleHeight(
+                endFrame: CGRect(x: 0, y: 538, width: 402, height: 336),
+                in: window,
+                safeAreaBottom: 34,
+                isLocal: false
+            ),
+            0
+        )
+        XCTAssertEqual(
+            TaproomKeyboard.visibleHeight(
+                endFrame: CGRect(x: 0, y: 538, width: 402, height: 336),
+                in: window,
+                safeAreaBottom: 34,
+                isLocal: true,
+                hasFirstResponder: false
+            ),
+            0
+        )
+        // Undocked / floating iPad keyboard leaves the bottom edge clear, so returns 0.
+        XCTAssertEqual(
+            TaproomKeyboard.visibleHeight(
+                endFrame: CGRect(x: 40, y: 300, width: 320, height: 240),
+                in: window,
+                safeAreaBottom: 34,
+                isLocal: true,
+                hasFirstResponder: true
+            ),
+            0
+        )
+    }
 }

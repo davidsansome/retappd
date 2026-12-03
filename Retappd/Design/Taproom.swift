@@ -316,16 +316,79 @@ extension View {
         background(Taproom.card, in: RoundedRectangle(cornerRadius: cornerRadius))
             .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(Taproom.border))
     }
+}
 
-    /// Pins content (normally a TaproomPrimaryButton) in a bar at the bottom of the screen; use
-    /// inside `.safeAreaInset(edge: .bottom)`. Constrains the content to `.readableContentWidth`
-    /// on wide screens while keeping the background bar edge to edge.
-    func taproomBottomBar() -> some View {
-        padding(.horizontal, Taproom.margin)
+/// Tracks the height of the currently visible pushed screen's `taproomBottomBar()` using
+/// `onAppear`/`onDisappear` so only the topmost screen's bar (never a covered screen lower in the
+/// navigation stack) offsets root-level overlays like `CheckinQueueBanner`.
+@Observable @MainActor
+final class TaproomBottomBarTracker {
+    static let shared = TaproomBottomBarTracker()
+    private var activeBars: [(id: UUID, height: CGFloat)] = []
+
+    var currentHeight: CGFloat {
+        activeBars.last?.height ?? 0
+    }
+
+    func update(id: UUID, height: CGFloat) {
+        if let idx = activeBars.firstIndex(where: { $0.id == id }) {
+            activeBars[idx].height = height
+        } else {
+            activeBars.append((id, height))
+        }
+    }
+
+    func remove(id: UUID) {
+        activeBars.removeAll { $0.id == id }
+    }
+}
+
+extension EnvironmentValues {
+    /// Bottom inset reserved for `CheckinQueueBanner` so scroll views can scroll their last item
+    /// clear of persistent failed cards without lifting pinned bottom bars.
+    @Entry var checkinBannerInset: CGFloat = 0
+    /// True inside `RootTabs` navigation stacks (and false inside modal sheets) so only pushed
+    /// screens' `taproomBottomBar()` instances report their height to `TaproomBottomBarTracker`.
+    @Entry var tracksBottomBarForBanner: Bool = false
+}
+
+private struct TaproomBottomBarModifier: ViewModifier {
+    @Environment(\.tracksBottomBarForBanner) private var tracksBottomBar
+    @State private var barID = UUID()
+    @State private var measuredHeight: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, Taproom.margin)
             .padding(.vertical, 8)
             .frame(maxWidth: .readableContentWidth)
             .frame(maxWidth: .infinity)
             .background(Taproom.background, ignoresSafeAreaEdges: [.bottom, .horizontal])
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                measuredHeight = height
+                if tracksBottomBar {
+                    TaproomBottomBarTracker.shared.update(id: barID, height: height)
+                }
+            }
+            .onAppear {
+                if tracksBottomBar, measuredHeight > 0 {
+                    TaproomBottomBarTracker.shared.update(id: barID, height: measuredHeight)
+                }
+            }
+            .onDisappear {
+                if tracksBottomBar {
+                    TaproomBottomBarTracker.shared.remove(id: barID)
+                }
+            }
+    }
+}
+
+extension View {
+    /// Pins content (normally a TaproomPrimaryButton) in a bar at the bottom of the screen; use
+    /// inside `.safeAreaInset(edge: .bottom)`. Constrains the content to `.readableContentWidth`
+    /// on wide screens while keeping the background bar edge to edge.
+    func taproomBottomBar() -> some View {
+        modifier(TaproomBottomBarModifier())
     }
 
     /// The screen background and ink colour, and amber as the tint.
@@ -333,6 +396,21 @@ extension View {
         foregroundStyle(Taproom.ink)
             .background(Taproom.background)
             .tint(Taproom.amber)
+    }
+
+    /// Adds bottom safe-area padding matching the floating `CheckinQueueBanner` height so scroll
+    /// views can always scroll their last row clear of persistent failed cards. Place *before*
+    /// `.safeAreaInset(edge: .bottom)` on screens with pinned bottom bars so the bar stays anchored.
+    func checkinBannerScrollInset() -> some View {
+        modifier(CheckinBannerScrollInsetModifier())
+    }
+}
+
+private struct CheckinBannerScrollInsetModifier: ViewModifier {
+    @Environment(\.checkinBannerInset) private var inset
+
+    func body(content: Content) -> some View {
+        content.safeAreaPadding(.bottom, inset)
     }
 }
 
@@ -709,6 +787,41 @@ enum TaproomKeyboard {
         return !overlap.isNull && overlap.height > 1
     }
 
+    static func visibleHeight(
+        endFrame: CGRect?,
+        in windowBounds: CGRect,
+        safeAreaBottom: CGFloat,
+        isLocal: Bool?,
+        hasFirstResponder: Bool = true
+    ) -> CGFloat {
+        if isLocal == false || !hasFirstResponder { return 0 }
+        guard let endFrame, !endFrame.isNull, !endFrame.isEmpty, endFrame.height > 0, !windowBounds.isEmpty else {
+            return 0
+        }
+        // Only lift bottom chrome for a docked keyboard anchored to the bottom of the window
+        // (ignoring undocked or floating iPad keyboards that leave the bottom edge clear).
+        guard endFrame.maxY >= windowBounds.maxY - 1 else { return 0 }
+        let overlap = endFrame.intersection(windowBounds)
+        guard !overlap.isNull, overlap.height > 1 else { return 0 }
+        return max(0, overlap.height - safeAreaBottom)
+    }
+
+    @MainActor
+    static func visibleHeight(for notification: Notification) -> CGFloat {
+        let userInfo = notification.userInfo
+        let isLocal = userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool
+        let rawEndFrame = userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        guard let rawEndFrame, let window = activeKeyWindow else { return 0 }
+        let localEndFrame = window.convert(rawEndFrame, from: nil)
+        return visibleHeight(
+            endFrame: localEndFrame,
+            in: window.bounds,
+            safeAreaBottom: window.safeAreaInsets.bottom,
+            isLocal: isLocal,
+            hasFirstResponder: window.hasFirstResponder
+        )
+    }
+
     @MainActor
     static func isVisible(for notification: Notification) -> Bool {
         let userInfo = notification.userInfo
@@ -725,7 +838,7 @@ enum TaproomKeyboard {
     }
 
     @MainActor
-    private static var activeKeyWindow: UIWindow? {
+    static var activeKeyWindow: UIWindow? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let active = scenes.filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
         return active.flatMap(\.windows).first(where: \.isKeyWindow)

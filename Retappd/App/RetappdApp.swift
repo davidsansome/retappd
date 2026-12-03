@@ -91,6 +91,10 @@ struct RootTabs: View {
     @State private var searchRequests = 0
     @State private var router = NotificationRouter.shared
     @State private var unread: NotificationUnread
+    @State private var tabBarHeight: CGFloat = 0
+    @State private var keyboardHeight: CGFloat = 0
+    @State private var bannerHeight: CGFloat = 0
+    @State private var bottomBarTracker = TaproomBottomBarTracker.shared
 
     init(username: String) {
         self.username = username
@@ -99,38 +103,83 @@ struct RootTabs: View {
         _unread = State(initialValue: NotificationUnread(username: username))
     }
 
+    private var isTabBarVisible: Bool {
+        switch page {
+        case .feed: feedPath.isEmpty
+        case .discover: discoverPath.isEmpty
+        case .profile: profilePath.isEmpty
+        }
+    }
+
+    private var activePushedBottomBarHeight: CGFloat {
+        isTabBarVisible ? 0 : bottomBarTracker.currentHeight
+    }
+
+    private var bannerBottomOffset: CGFloat {
+        if keyboardHeight > 0 { return keyboardHeight + activePushedBottomBarHeight }
+        return isTabBarVisible ? tabBarHeight : activePushedBottomBarHeight
+    }
+
     var body: some View {
         // The system tab bar is hidden; each tab's root screen carries the Taproom bar instead.
-        VStack(spacing: 0) {
-            CheckinQueueBanner(queue: CheckinQueue.shared)
-            TabView(selection: $page) {
-                Tab("Activity", systemImage: "list.bullet.rectangle", value: .feed) {
-                    NavigationStack(path: $feedPath) {
-                        FeedView(model: feed).safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
-                            .beerAndBreweryDestinations()
-                            .navigationDestination(for: NotificationsRoute.self) { _ in
-                                NotificationsView(unread: unread, openCheckin: { await showCheckin($0) }, openFriends: openFriends)
-                            }
-                    }
-                    .toolbarVisibility(.hidden, for: .tabBar)
+        TabView(selection: $page) {
+            Tab("Activity", systemImage: "list.bullet.rectangle", value: .feed) {
+                NavigationStack(path: $feedPath) {
+                    FeedView(model: feed)
+                        .safeAreaPadding(.bottom, bannerHeight)
+                        .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+                        .beerAndBreweryDestinations()
+                        .navigationDestination(for: NotificationsRoute.self) { _ in
+                            NotificationsView(unread: unread, openCheckin: { await showCheckin($0) }, openFriends: openFriends)
+                                .safeAreaPadding(.bottom, bannerHeight)
+                        }
                 }
-                Tab("Discover", systemImage: "mappin.and.ellipse", value: .discover) {
-                    NavigationStack(path: $discoverPath) {
-                        DiscoverView(model: discover, searchRequests: searchRequests)
-                            .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
-                            .beerAndBreweryDestinations()
-                    }
-                    .toolbarVisibility(.hidden, for: .tabBar)
-                }
-                Tab("Me", systemImage: "person.crop.circle", value: .profile) {
-                    NavigationStack(path: $profilePath) {
-                        ProfileView(username: username, model: profile) { profilePath.append(ProfileRoute.settings) }
-                            .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
-                            .beerAndBreweryDestinations()
-                    }
-                    .toolbarVisibility(.hidden, for: .tabBar)
-                }
+                .toolbarVisibility(.hidden, for: .tabBar)
             }
+            Tab("Discover", systemImage: "mappin.and.ellipse", value: .discover) {
+                NavigationStack(path: $discoverPath) {
+                    DiscoverView(model: discover, searchRequests: searchRequests)
+                        .safeAreaPadding(.bottom, bannerHeight)
+                        .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+                        .beerAndBreweryDestinations()
+                }
+                .toolbarVisibility(.hidden, for: .tabBar)
+            }
+            Tab("Me", systemImage: "person.crop.circle", value: .profile) {
+                NavigationStack(path: $profilePath) {
+                    ProfileView(username: username, model: profile) { profilePath.append(ProfileRoute.settings) }
+                        .safeAreaPadding(.bottom, bannerHeight)
+                        .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+                        .beerAndBreweryDestinations()
+                }
+                .toolbarVisibility(.hidden, for: .tabBar)
+            }
+        }
+        .environment(\.checkinBannerInset, bannerHeight)
+        .environment(\.tracksBottomBarForBanner, true)
+        .overlay(alignment: .bottom) {
+            CheckinQueueBanner(queue: CheckinQueue.shared, bottomOffset: bannerBottomOffset) { height in
+                bannerHeight = height
+            }
+            .ignoresSafeArea(.keyboard)
+        }
+        .onChange(of: bannerBottomOffset, initial: true) { _, offset in
+            CheckinDismissTransition.shared.fallbackBottomOffset = offset + 10
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { notification in
+            keyboardHeight = TaproomKeyboard.visibleHeight(for: notification)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
+            keyboardHeight = TaproomKeyboard.visibleHeight(for: notification)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { notification in
+            keyboardHeight = TaproomKeyboard.visibleHeight(for: notification)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardHeight = 0
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            keyboardHeight = 0
         }
         .environment(discover)
         .environment(unread)
@@ -270,6 +319,7 @@ extension RootTabs {
                     .accessibilityHint("Searches for beers and venues")
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tabBarHeight = $0 }
     }
 
     /// Opens what a tapped push notification is about: a check-in on the Activity tab, or the

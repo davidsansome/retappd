@@ -133,6 +133,7 @@ struct CheckinDetailView: View {
                 }
             }
         }
+        .checkinBannerScrollInset()
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .checkInPresentation(item: $checkInBeer) { CheckInSheet(beer: $0, venue: discover.here.first) }
         .checkInPresentation(item: $editing) { CheckInSheet(editing: $0) }

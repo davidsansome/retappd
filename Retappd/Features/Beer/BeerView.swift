@@ -217,6 +217,7 @@ struct BeerView: View {
                 }
             }
         }
+        .checkinBannerScrollInset()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if canCheckIn {
                 Button {

@@ -1,9 +1,18 @@
 import SwiftUI
 
-/// Persistent status banner shown above the tabs whenever check-ins are saving in the background,
-/// have failed and need a retry, or just finished. Collapses to zero height when empty.
+/// Persistent status banner floating at the bottom of the screen (above the tab bar on root tabs)
+/// whenever check-ins are saving in the background, have failed and need a retry, or just finished.
+/// Collapses to nothing when empty.
 struct CheckinQueueBanner: View {
     let queue: CheckinQueue
+    /// Height of any bottom chrome (such as `TaproomTabBar` or a pushed screen's bottom bar)
+    /// the banner should sit above.
+    var bottomOffset: CGFloat = 0
+    /// Reports the visible stack's height (including its vertical padding, excluding `bottomOffset`)
+    /// so scrollable content can add matching bottom safe-area padding and never get trapped under
+    /// a persistent failed card.
+    var onHeightChange: ((CGFloat) -> Void)? = nil
+    @State private var dismissTransition = CheckinDismissTransition.shared
     @State private var confirmDiscardJob: QueuedCheckin?
     @State private var confirmCancelJob: QueuedCheckin?
 
@@ -14,26 +23,55 @@ struct CheckinQueueBanner: View {
             if isVisible {
                 VStack(spacing: 8) {
                     ForEach(queue.jobs) { job in
+                        let isMorphing = dismissTransition.animatingJobID == job.id
                         jobCard(job)
+                            .opacity(isMorphing ? 0 : 1)
+                            .accessibilityHidden(isMorphing)
+                            .animation(nil, value: isMorphing)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                                if dismissTransition.animatingJobID == job.id, !frame.isEmpty {
+                                    dismissTransition.targetFrame = frame
+                                }
+                            }
                     }
                     if let toast = queue.completedToast {
                         toastCard(toast)
                     }
                 }
                 .padding(.horizontal, Taproom.margin)
-                .padding(.vertical, 8)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeightChange?($0) }
+                .padding(.bottom, bottomOffset)
                 .frame(maxWidth: .readableContentWidth)
                 .frame(maxWidth: .infinity)
-                .background(Taproom.background)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(Taproom.border).frame(height: 1)
-                }
                 .accessibilityIdentifier("checkinQueue.banner")
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(
+                    dismissTransition.animatingJobID != nil
+                        ? .identity
+                        : .move(edge: .bottom).combined(with: .opacity)
+                )
             }
         }
-        .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.85), value: queue.jobs)
+        .onChange(of: isVisible, initial: true) { _, visible in
+            if !visible { onHeightChange?(0) }
+        }
+        .onChange(of: queue.jobs) { _, jobs in
+            if let animatingID = dismissTransition.animatingJobID {
+                let stillActive = jobs.first(where: { $0.id == animatingID }).map { !$0.isFailed } ?? false
+                if !stillActive {
+                    dismissTransition.cancelIfAnimating(jobID: animatingID)
+                }
+            }
+        }
+        .animation(
+            dismissTransition.animatingJobID != nil
+                ? nil
+                : .interactiveSpring(response: 0.25, dampingFraction: 0.85),
+            value: queue.jobs
+        )
         .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.85), value: queue.completedToast)
+        .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.85), value: bottomOffset)
         .confirmationDialog(
             "Discard check-in?",
             isPresented: Binding(
@@ -79,46 +117,28 @@ struct CheckinQueueBanner: View {
     @ViewBuilder
     private func jobCard(_ job: QueuedCheckin) -> some View {
         switch job.phase {
-        case .preparing, .submittingCheckin:
-            activeRow(job.isEdit ? "Saving \(job.beerName)…" : "Checking in \(job.beerName)…", job: job)
-        case .uploadingPhoto, .completingPhoto:
-            activeRow("Uploading photo for \(job.beerName)…", job: job)
+        case .preparing, .submittingCheckin, .uploadingPhoto, .completingPhoto:
+            activeRow(job)
         case .failed(_, let message):
             failedCard(job, message: message)
         }
     }
 
-    private func activeRow(_ text: String, job: QueuedCheckin) -> some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .tint(Taproom.amber)
-            Text(text)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Taproom.ink)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            Button {
-                if job.phase == .preparing {
-                    queue.cancel(job.id)
-                } else {
-                    confirmCancelJob = job
-                }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Taproom.muted)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+    private func activeRow(_ job: QueuedCheckin) -> some View {
+        CheckinQueueActiveRowContent(
+            text: job.activeStatusText,
+            cancelAccessibilityLabel: job.checkinAlreadySaved
+                ? "Cancel photo upload for \(job.beerName)"
+                : "Cancel \(job.beerName)"
+        ) {
+            if job.phase == .preparing {
+                queue.cancel(job.id)
+            } else {
+                confirmCancelJob = job
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(job.checkinAlreadySaved ? "Cancel photo upload for \(job.beerName)" : "Cancel \(job.beerName)")
-            .accessibilityIdentifier("checkinQueue.cancel")
-            .padding(.trailing, -10)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-        .frame(minHeight: 48)
         .taproomCard(cornerRadius: 14)
+        .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
         .accessibilityElement(children: .contain)
     }
 
@@ -166,6 +186,7 @@ struct CheckinQueueBanner: View {
         }
         .padding(14)
         .taproomCard(cornerRadius: 14)
+        .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
     }
 
     private func toastCard(_ toast: CheckinCompletedToast) -> some View {
@@ -183,6 +204,52 @@ struct CheckinQueueBanner: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .taproomCard(cornerRadius: 14)
+        .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Shared layout for an in-progress check-in row, used by both `CheckinQueueBanner` and
+/// `CheckinDismissTransition`'s morphing preview so the handoff matches pixel-for-pixel.
+struct CheckinQueueActiveRowContent: View {
+    static let minimumHeight: CGFloat = 56
+
+    let text: String
+    var cancelAccessibilityLabel: String? = nil
+    var onCancel: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .tint(Taproom.amber)
+            Text(text)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Taproom.ink)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if let onCancel {
+                Button(action: onCancel) {
+                    cancelGlyph
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(cancelAccessibilityLabel ?? "Cancel")
+                .accessibilityIdentifier("checkinQueue.cancel")
+                .padding(.trailing, -10)
+            } else {
+                cancelGlyph
+                    .padding(.trailing, -10)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: Self.minimumHeight)
+    }
+
+    private var cancelGlyph: some View {
+        Image(systemName: "xmark")
+            .font(.caption.weight(.bold))
+            .foregroundStyle(Taproom.muted)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 }

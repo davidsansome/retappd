@@ -14,6 +14,8 @@ struct CheckInSheet: View {
     let onComplete: (() -> Void)?
     @State var venue: Venue?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismissCheckInWithoutAnimation) private var dismissWithoutAnimation
     @Environment(LocationProvider.self) private var location
     @Environment(DiscoverModel.self) private var discover
     @State private var options = CheckInOptions.shared
@@ -796,13 +798,13 @@ struct CheckInSheet: View {
             venue: venue
         )
         let username = discover.me?.userName ?? UserDefaults.standard.string(forKey: "username") ?? ""
-        CheckinQueue.shared.enqueueNew(draft, beerName: beer.name, breweryName: beer.brewery,
-                                       username: username, photo: photo)
+        let jobID = CheckinQueue.shared.enqueueNew(draft, beerName: beer.name, breweryName: beer.brewery,
+                                                   username: username, photo: photo)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         if let pending { PendingCheckins.shared.remove(pending.id) }
         Task { await LocalIndex.shared.add(beers: [beer]) }
         onComplete?()
-        dismiss()
+        dismissToToast(jobID: jobID)
     }
 
     private func save(_ original: Checkin) async {
@@ -818,10 +820,27 @@ struct CheckInSheet: View {
 
     private func enqueueEdit(_ original: Checkin) {
         let username = discover.me?.userName ?? UserDefaults.standard.string(forKey: "username") ?? ""
-        CheckinQueue.shared.enqueueEdit(original, rating: rating, shout: shout, serving: serving,
-                                        shop: shop, username: username, photo: photo)
+        let jobID = CheckinQueue.shared.enqueueEdit(original, rating: rating, shout: shout, serving: serving,
+                                                    shop: shop, username: username, photo: photo)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        dismiss()
+        dismissToToast(jobID: jobID)
+    }
+
+    private func dismissToToast(jobID: UUID) {
+        guard let dismissWithoutAnimation,
+              let job = CheckinQueue.shared.jobs.first(where: { $0.id == jobID }) else {
+            dismiss()
+            return
+        }
+        let handled = CheckinDismissTransition.shared.dismissSheetToToast(
+            jobID: jobID,
+            statusText: job.activeStatusText,
+            colorScheme: colorScheme,
+            dismissWithoutAnimation: dismissWithoutAnimation
+        )
+        if !handled {
+            dismiss()
+        }
     }
 }
 
@@ -971,20 +990,38 @@ extension View {
     }
 }
 
+private extension EnvironmentValues {
+    @Entry var dismissCheckInWithoutAnimation: (() -> Void)? = nil
+}
+
 private struct CheckInPresentation<Item: Identifiable, SheetContent: View>: ViewModifier {
     @Binding var item: Item?
     let onDismiss: (() -> Void)?
     @ViewBuilder let content: (Item) -> SheetContent
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
+    private func dismissImmediately() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            item = nil
+        }
+    }
+
     func body(content base: Content) -> some View {
         if horizontalSizeClass == .regular {
             base.sheet(item: $item, onDismiss: onDismiss) { value in
                 content(value)
+                    .environment(\.dismissCheckInWithoutAnimation, dismissImmediately)
+                    .environment(\.tracksBottomBarForBanner, false)
                     .presentationSizing(.page)
             }
         } else {
-            base.fullScreenCover(item: $item, onDismiss: onDismiss, content: content)
+            base.fullScreenCover(item: $item, onDismiss: onDismiss) { value in
+                content(value)
+                    .environment(\.dismissCheckInWithoutAnimation, dismissImmediately)
+                    .environment(\.tracksBottomBarForBanner, false)
+            }
         }
     }
 }

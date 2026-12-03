@@ -49,21 +49,21 @@ extension View {
         navigationDestination(for: BeerBreweryRoute.self) { route in
             switch route {
             case .beer(let beer, let venue): BeerView(beer: beer, venue: venue)
-            case .friendRatings(let beer): FriendRatingsView(beer: beer)
-            case .brewery(let brewery): BreweryView(brewery: brewery)
-            case .badge(let badge): BadgeView(badge: badge)
-            case .userLists(let username, let displayName): UserListsView(username: username, displayName: displayName)
-            case .customList(let list, let ownerUsername): CustomListDetailView(list: list, ownerUsername: ownerUsername)
+            case .friendRatings(let beer): FriendRatingsView(beer: beer).checkinBannerScrollInset()
+            case .brewery(let brewery): BreweryView(brewery: brewery).checkinBannerScrollInset()
+            case .badge(let badge): BadgeView(badge: badge).checkinBannerScrollInset()
+            case .userLists(let username, let displayName): UserListsView(username: username, displayName: displayName).checkinBannerScrollInset()
+            case .customList(let list, let ownerUsername): CustomListDetailView(list: list, ownerUsername: ownerUsername).checkinBannerScrollInset()
             }
         }
         .navigationDestination(for: ProfileCollectionRoute.self) { route in
             switch route {
             case .uniqueBeers(let username, let displayName, let isOwnProfile):
-                UserBeersView(username: username, displayName: displayName, isOwnProfile: isOwnProfile)
+                UserBeersView(username: username, displayName: displayName, isOwnProfile: isOwnProfile).checkinBannerScrollInset()
             case .badges(let username, let displayName, let isOwnProfile):
-                UserBadgesView(username: username, displayName: displayName, isOwnProfile: isOwnProfile)
+                UserBadgesView(username: username, displayName: displayName, isOwnProfile: isOwnProfile).checkinBannerScrollInset()
             case .venues(let username, let displayName, let isOwnProfile):
-                UserVenuesView(username: username, displayName: displayName, isOwnProfile: isOwnProfile)
+                UserVenuesView(username: username, displayName: displayName, isOwnProfile: isOwnProfile).checkinBannerScrollInset()
             }
         }
     }
