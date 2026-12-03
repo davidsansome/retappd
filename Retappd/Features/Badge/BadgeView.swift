@@ -162,7 +162,8 @@ struct BadgeView: View {
                 .textSelection(.enabled)
                 .accessibilityAddTraits(.isHeader)
             if let d = badge.description {
-                Text(d).font(.callout).foregroundStyle(Taproom.muted)
+                // Descriptions can carry HTML links, e.g. Bar Fly's to Untappd's Instagram.
+                TaproomRichText(html: d).font(.callout).foregroundStyle(Taproom.muted)
                     .multilineTextAlignment(.center)
                     .textSelection(.enabled)
             }

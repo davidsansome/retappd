@@ -616,6 +616,27 @@ struct TaproomLinkRow<Label: View>: View {
     }
 }
 
+/// Text from Untappd that may carry a little HTML (badge descriptions link to Instagram and the
+/// like): see `HTMLText` for what's kept. Links are tappable and open in the browser; they're
+/// drawn in ink with an underline rather than in amber, so they read against `muted` text and
+/// amber stays the selection colour. Style the surrounding text as usual (font, colour).
+struct TaproomRichText: View {
+    let html: String
+
+    var body: some View {
+        Text(Self.styled(html)).tint(Taproom.ink)
+    }
+
+    static func styled(_ html: String) -> AttributedString {
+        var s = HTMLText.attributed(html)
+        let linkRanges = s.runs.compactMap { $0.link == nil ? nil : $0.range }
+        var underline = AttributeContainer()
+        underline[AttributeScopes.SwiftUIAttributes.UnderlineStyleAttribute.self] = .single
+        for range in linkRanges { s[range].mergeAttributes(underline) }
+        return s
+    }
+}
+
 /// A search field on the page: a card with a magnifying glass, an optional trailing accessory
 /// (e.g. Discover's barcode scan button) shown until you type, and a Cancel button while it's
 /// in use. `focusRequests` focuses it each time it goes up (e.g. from the tab bar's Search).
