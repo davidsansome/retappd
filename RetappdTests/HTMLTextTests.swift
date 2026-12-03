@@ -53,8 +53,19 @@ final class HTMLTextTests: XCTestCase {
         XCTAssertEqual(intents.first { $0.0 == "it" }?.1, .emphasized)
     }
 
-    func testUnclosedTagIsKeptAsText() {
-        XCTAssertEqual(HTMLText.plain("Go <a href=\"https://x"), "Go <a href=\"https://x")
+    func testBrokenMarkupDoesNotLoseTheText() {
+        XCTAssertTrue(HTMLText.plain("Go <a href=\"https://x").hasPrefix("Go"))
+        let s = HTMLText.attributed(#"<b>Unclosed <a href="https://untappd.com">link"#)
+        XCTAssertEqual(String(s.characters), "Unclosed link")
+        XCTAssertEqual(links(s).map(\.0), ["link"])
+    }
+
+    func testLineBreaksInPlainTextAreKept() {
+        XCTAssertEqual(HTMLText.plain("One\nTwo <i>three</i>\r\nFour"), "One\nTwo three\nFour")
+    }
+
+    func testScriptAndCommentsAreDropped() {
+        XCTAssertEqual(HTMLText.plain("Hi<script>alert(1)</script><!-- note --> there"), "Hi there")
     }
 
     func testRichTextUnderlinesLinks() {

@@ -1,177 +1,132 @@
 import Foundation
+import libxml2
 
 /// Turns the bits of HTML that Untappd puts in otherwise plain text (badge descriptions carry
 /// things like `<a href="https://www.instagram.com/untappd/">@untappd</a>`) into an
 /// `AttributedString` that `Text` can show, with tappable links.
 ///
-/// It's deliberately small and never fails: `<a href>` becomes a link (http, https and mailto
-/// only), `<b>`/`<strong>` and `<i>`/`<em>` keep their emphasis, `<br>` and paragraph tags
-/// become line breaks, common entities are decoded, and every other tag is dropped while its
-/// text is kept. `NSAttributedString`'s HTML importer would do more, but it spins up WebKit on
-/// the main thread and brings the page's fonts and colours with it.
+/// The markup is parsed with libxml2's HTML parser, which ships with iOS and copes with the
+/// usual tag soup (unclosed tags, bare `&`, stray `<`), then walked: `<a href>` becomes a link
+/// (http, https and mailto only), `<b>`/`<strong>` and `<i>`/`<em>` keep their emphasis,
+/// `<br>` and block elements become line breaks, entities are decoded by the parser, and every
+/// other element is dropped while its text is kept (`<script>`, `<style>` and the like are
+/// dropped with their text). `NSAttributedString`'s HTML importer would do more, but it spins
+/// up WebKit on the main thread and brings the page's fonts and colours with it.
 enum HTMLText {
-    /// Whether `text` looks like it has any markup or entities worth parsing.
+    /// Whether `text` has anything that needs parsing; plain text is shown as it is.
     static func containsMarkup(_ text: String) -> Bool {
         text.contains("<") || text.contains("&")
     }
 
-    static func attributed(_ html: String) -> AttributedString {
-        var parser = Parser(html)
-        return parser.run()
+    static func attributed(_ text: String) -> AttributedString {
+        guard containsMarkup(text) else {
+            return AttributedString(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        // Untappd's text is plain text with HTML mixed in, so its own line breaks count. HTML
+        // would fold them into spaces; make them `<br>`s first.
+        let html = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\n", with: "<br>")
+        let options = HTML_PARSE_RECOVER.rawValue | HTML_PARSE_NOERROR.rawValue
+            | HTML_PARSE_NOWARNING.rawValue | HTML_PARSE_NONET.rawValue
+        let doc = html.withCString { htmlReadMemory($0, Int32(html.utf8.count), nil, "UTF-8", Int32(options)) }
+        guard let doc else { return AttributedString(text) }
+        defer { xmlFreeDoc(doc) }
+        var builder = Builder()
+        builder.walk(xmlDocGetRootElement(doc))
+        return builder.finished()
     }
 
     /// The text without any markup, e.g. for accessibility labels or sharing.
-    static func plain(_ html: String) -> String {
-        String(attributed(html).characters)
+    static func plain(_ text: String) -> String {
+        String(attributed(text).characters)
     }
 
     private static let allowedSchemes: Set<String> = ["http", "https", "mailto"]
 
     static func linkURL(_ href: String) -> URL? {
-        let s = decodeEntities(href).trimmingCharacters(in: .whitespacesAndNewlines)
+        let s = href.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: s), let scheme = url.scheme?.lowercased(),
               allowedSchemes.contains(scheme) else { return nil }
         return url
     }
 
-    // MARK: Entities
+    // MARK: Walking the tree
 
-    private static let namedEntities: [String: String] = [
-        "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": "\u{00A0}",
-        "ndash": "–", "mdash": "—", "hellip": "…", "lsquo": "‘", "rsquo": "’",
-        "ldquo": "“", "rdquo": "”", "copy": "©", "reg": "®", "trade": "™", "deg": "°",
+    /// Elements that start and end on a line of their own.
+    private static let blockElements: Set<String> = [
+        "p", "div", "li", "ul", "ol", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "table",
     ]
+    /// Elements whose text isn't content.
+    private static let skippedElements: Set<String> = ["head", "script", "style", "title", "template"]
 
-    /// Decodes `&amp;`, `&#39;`, `&#x27;` and the other common entities; leaves anything it
-    /// doesn't recognise (including a bare `&`) as it is.
-    static func decodeEntities(_ s: String) -> String {
-        guard s.contains("&") else { return s }
-        var out = ""
-        var i = s.startIndex
-        while i < s.endIndex {
-            if s[i] == "&", let semi = s[i...].prefix(12).firstIndex(of: ";") {
-                let name = s[s.index(after: i)..<semi]
-                if let decoded = entity(String(name)) {
-                    out += decoded
-                    i = s.index(after: semi)
-                    continue
-                }
-            }
-            out.append(s[i])
-            i = s.index(after: i)
-        }
-        return out
-    }
-
-    private static func entity(_ name: String) -> String? {
-        if name.hasPrefix("#") {
-            let digits = name.dropFirst()
-            let value: UInt32?
-            if digits.first == "x" || digits.first == "X" {
-                value = UInt32(digits.dropFirst(), radix: 16)
-            } else {
-                value = UInt32(digits)
-            }
-            return value.flatMap { Unicode.Scalar($0) }.map { String(Character($0)) }
-        }
-        return namedEntities[name.lowercased()]
-    }
-
-    // MARK: Parser
-
-    private struct Parser {
-        let html: String
-        var i: String.Index
+    private struct Builder {
         var result = AttributedString()
-        /// Text since the last tag, flushed with the current styling when a tag changes it.
-        var pending = ""
         var link: URL?
         var bold = 0
         var italic = 0
 
-        init(_ html: String) {
-            self.html = html
-            i = html.startIndex
+        mutating func walk(_ first: xmlNodePtr?) {
+            var node = first
+            while let n = node {
+                switch n.pointee.type {
+                case XML_TEXT_NODE, XML_CDATA_SECTION_NODE:
+                    if let content = n.pointee.content { append(String(cString: content)) }
+                case XML_ELEMENT_NODE:
+                    element(n)
+                default:
+                    break // comments, processing instructions and so on
+                }
+                node = n.pointee.next
+            }
         }
 
-        mutating func run() -> AttributedString {
-            while i < html.endIndex {
-                if html[i] == "<", let tag = readTag() {
-                    handle(tag)
+        mutating func element(_ node: xmlNodePtr) {
+            let name = String(cString: node.pointee.name).lowercased()
+            if HTMLText.skippedElements.contains(name) { return }
+            if name == "br" {
+                trimTrailingSpaces()
+                result += AttributedString("\n")
+                return
+            }
+            let saved = (link, bold, italic)
+            let isBlock = HTMLText.blockElements.contains(name)
+            if isBlock { breakLine(blank: name == "p") }
+            switch name {
+            case "a": link = attribute("href", of: node).flatMap(HTMLText.linkURL)
+            case "b", "strong": bold += 1
+            case "i", "em": italic += 1
+            default: break
+            }
+            walk(node.pointee.children)
+            if isBlock { breakLine(blank: name == "p") }
+            (link, bold, italic) = saved
+        }
+
+        func attribute(_ name: String, of node: xmlNodePtr) -> String? {
+            let value = name.withCString {
+                $0.withMemoryRebound(to: xmlChar.self, capacity: name.utf8.count + 1) { xmlGetProp(node, $0) }
+            }
+            guard let value else { return nil }
+            defer { xmlFree(value) }
+            return String(cString: value)
+        }
+
+        /// Appends a text node, folding runs of HTML whitespace into one space (and dropping
+        /// it at the start of a line). Non-breaking spaces are kept.
+        mutating func append(_ text: String) {
+            var out = ""
+            var lastWasSpace = result.characters.last.map { $0 == " " || $0 == "\n" } ?? true
+            for c in text {
+                if c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}" {
+                    if !lastWasSpace { out.append(" ") }
+                    lastWasSpace = true
                 } else {
-                    pending.append(html[i])
-                    i = html.index(after: i)
+                    out.append(c)
+                    lastWasSpace = false
                 }
             }
-            flush()
-            return trimmed(result)
-        }
-
-        /// Reads a `<…>` starting at `i`, or returns nil (leaving `i` alone) when the `<` isn't
-        /// the start of a tag, as in "a < b".
-        mutating func readTag() -> Tag? {
-            let start = html.index(after: i)
-            guard start < html.endIndex else { return nil }
-            let first = html[start]
-            guard first.isLetter || first == "/" || first == "!" else { return nil }
-            // Skip to the closing ">", ignoring any inside quoted attribute values.
-            var j = start
-            var quote: Character?
-            while j < html.endIndex {
-                let c = html[j]
-                if let q = quote {
-                    if c == q { quote = nil }
-                } else if c == "\"" || c == "'" {
-                    quote = c
-                } else if c == ">" {
-                    break
-                }
-                j = html.index(after: j)
-            }
-            guard j < html.endIndex else { return nil }
-            let body = html[start..<j]
-            i = html.index(after: j)
-            return Tag(body)
-        }
-
-        mutating func handle(_ tag: Tag) {
-            switch tag.name {
-            case "a":
-                flush()
-                link = tag.closing ? nil : tag.attributes["href"].flatMap(HTMLText.linkURL)
-            case "b", "strong":
-                flush()
-                bold = max(0, bold + (tag.closing ? -1 : 1))
-            case "i", "em":
-                flush()
-                italic = max(0, italic + (tag.closing ? -1 : 1))
-            case "br":
-                pending += "\n"
-            case "p", "div", "li", "ul", "ol":
-                // Block elements start on a new line; a paragraph gets a blank line before it.
-                flush()
-                breakLine(blank: tag.name == "p")
-            default:
-                // Unknown, scripts, comments and so on: drop the tag, keep the text.
-                break
-            }
-        }
-
-        /// Ends the current line, unless the text so far already ends with one (or is empty).
-        mutating func breakLine(blank: Bool) {
-            let chars = result.characters
-            guard !chars.isEmpty else { return }
-            let trailing = chars.reversed().prefix { $0 == "\n" }.count
-            let wanted = blank ? 2 : 1
-            if trailing < wanted {
-                result += AttributedString(String(repeating: "\n", count: wanted - trailing))
-            }
-        }
-
-        mutating func flush() {
-            guard !pending.isEmpty else { return }
-            var piece = AttributedString(HTMLText.decodeEntities(collapsingWhitespace(pending)))
-            pending = ""
+            guard !out.isEmpty else { return }
+            var piece = AttributedString(out)
             if let link { piece.link = link }
             var intent: InlinePresentationIntent = []
             if bold > 0 { intent.insert(.stronglyEmphasized) }
@@ -180,85 +135,30 @@ enum HTMLText {
             result += piece
         }
 
-        /// HTML-style whitespace: runs of spaces, tabs and source newlines become one space, but
-        /// newlines from `<br>` (already in `pending` as "\n") are kept. Untappd's descriptions
-        /// are plain text that sometimes contains HTML, so a real newline is kept too.
-        func collapsingWhitespace(_ s: String) -> String {
-            var out = ""
-            var lastWasSpace = false
-            for c in s {
-                if c == "\n" {
-                    while out.last == " " { out.removeLast() }
-                    out.append(c)
-                    lastWasSpace = true
-                } else if c == " " || c == "\t" || c == "\r" {
-                    if !lastWasSpace { out.append(" ") }
-                    lastWasSpace = true
-                } else {
-                    out.append(c)
-                    lastWasSpace = false
-                }
+        mutating func trimTrailingSpaces() {
+            while result.characters.last == " " {
+                let i = result.characters.index(before: result.endIndex)
+                result.removeSubrange(i..<result.endIndex)
             }
-            return out
         }
 
-        func trimmed(_ s: AttributedString) -> AttributedString {
-            let chars = s.characters
+        /// Ends the current line (with a blank line after it for a paragraph), unless the text
+        /// so far already ends that way or is empty.
+        mutating func breakLine(blank: Bool) {
+            trimTrailingSpaces()
+            guard !result.characters.isEmpty else { return }
+            let trailing = result.characters.reversed().prefix { $0 == "\n" }.count
+            let wanted = blank ? 2 : 1
+            if trailing < wanted {
+                result += AttributedString(String(repeating: "\n", count: wanted - trailing))
+            }
+        }
+
+        func finished() -> AttributedString {
+            let chars = result.characters
             guard let first = chars.firstIndex(where: { !$0.isWhitespace }),
                   let last = chars.lastIndex(where: { !$0.isWhitespace }) else { return AttributedString() }
-            return AttributedString(s[first...last])
-        }
-    }
-
-    private struct Tag {
-        var name: String
-        var closing: Bool
-        var attributes: [String: String]
-
-        init(_ body: Substring) {
-            var s = body
-            closing = s.hasPrefix("/")
-            if closing { s = s.dropFirst() }
-            let nameEnd = s.firstIndex { $0.isWhitespace || $0 == "/" } ?? s.endIndex
-            name = s[..<nameEnd].lowercased()
-            attributes = Tag.parseAttributes(s[nameEnd...])
-        }
-
-        /// `key="value"`, `key='value'` and `key=value`; keys are lowercased.
-        static func parseAttributes(_ s: Substring) -> [String: String] {
-            var attrs: [String: String] = [:]
-            var i = s.startIndex
-            func skipSpace() { while i < s.endIndex, s[i].isWhitespace || s[i] == "/" { i = s.index(after: i) } }
-            while true {
-                skipSpace()
-                guard i < s.endIndex else { break }
-                let keyStart = i
-                while i < s.endIndex, !s[i].isWhitespace, s[i] != "=", s[i] != "/" { i = s.index(after: i) }
-                let key = s[keyStart..<i].lowercased()
-                while i < s.endIndex, s[i].isWhitespace { i = s.index(after: i) }
-                guard i < s.endIndex, s[i] == "=" else {
-                    if !key.isEmpty { attrs[key] = "" }
-                    if i == keyStart { i = s.index(after: i) }
-                    continue
-                }
-                i = s.index(after: i)
-                while i < s.endIndex, s[i].isWhitespace { i = s.index(after: i) }
-                var value = ""
-                if i < s.endIndex, s[i] == "\"" || s[i] == "'" {
-                    let q = s[i]
-                    i = s.index(after: i)
-                    let vStart = i
-                    while i < s.endIndex, s[i] != q { i = s.index(after: i) }
-                    value = String(s[vStart..<i])
-                    if i < s.endIndex { i = s.index(after: i) }
-                } else {
-                    let vStart = i
-                    while i < s.endIndex, !s[i].isWhitespace { i = s.index(after: i) }
-                    value = String(s[vStart..<i])
-                }
-                if !key.isEmpty { attrs[key] = value }
-            }
-            return attrs
+            return AttributedString(result[first...last])
         }
     }
 }
