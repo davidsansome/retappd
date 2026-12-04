@@ -23,6 +23,11 @@ final class HTMLTextTests: XCTestCase {
         XCTAssertTrue(links(HTMLText.attributed(text)).isEmpty)
     }
 
+    func testEmptyAndBlankTextAreEmpty() {
+        XCTAssertEqual(HTMLText.plain(""), "")
+        XCTAssertEqual(HTMLText.plain("  \n "), "")
+    }
+
     func testEntitiesAreDecoded() {
         XCTAssertEqual(HTMLText.plain("Fish &amp; Chips &#39;n&#x27; &quot;more&quot; &hellip;"),
                        "Fish & Chips 'n' \"more\" …")
