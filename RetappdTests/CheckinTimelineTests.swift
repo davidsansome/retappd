@@ -206,7 +206,137 @@ final class CheckinTimelineTests: XCTestCase {
         XCTAssertTrue(model.items[0].toasters.isEmpty)
         XCTAssertEqual(model.items[0].comment, "Updated tasting note")
         XCTAssertEqual(model.items[0].commentCount, 3)
-        XCTAssertNotNil(model.error)
+        XCTAssertNil(model.error, "toast failure should not overwrite refresh error")
+        XCTAssertEqual(
+            model.actionError,
+            CheckinListModel.ActionError(
+                title: "Couldn't toast",
+                message: APIError.http(500).localizedDescription,
+                isOffline: false
+            )
+        )
+    }
+
+    @MainActor func testToastOfflineFailureSetsOfflineActionErrorAndDismisses() async throws {
+        let firstPage = try page(ids: [42], nextMaxId: nil)
+        let model = CheckinListModel(
+            source: .friends,
+            fetchFirstPage: { _ in firstPage },
+            sendToastToggle: { _ in throw APIError.offline }
+        )
+        await model.refresh()
+
+        await model.toggleToast(model.items[0])
+
+        XCTAssertFalse(model.items[0].youToasted)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(
+            model.actionError,
+            CheckinListModel.ActionError(
+                title: "Couldn't toast",
+                message: APIError.offline.localizedDescription,
+                isOffline: true
+            )
+        )
+
+        model.dismissActionError()
+        XCTAssertNil(model.actionError)
+    }
+
+    @MainActor func testToastCancellationDoesNotSetActionError() async throws {
+        let firstPage = try page(ids: [42], nextMaxId: nil)
+        let model = CheckinListModel(
+            source: .friends,
+            fetchFirstPage: { _ in firstPage },
+            sendToastToggle: { _ in throw CancellationError() }
+        )
+        await model.refresh()
+
+        await model.toggleToast(model.items[0])
+
+        XCTAssertFalse(model.items[0].youToasted)
+        XCTAssertNil(model.actionError)
+        XCTAssertNil(model.error)
+    }
+
+    @MainActor func testRefreshErrorTracksOfflineFlagAndClearsOnDismissOrSuccess() async throws {
+        let cachedPage = try page(ids: [10], nextMaxId: nil)
+        let freshPage = try page(ids: [11, 10], nextMaxId: nil)
+        var results: [Result<CheckinPage, Error>] = [
+            .failure(APIError.offline),
+            .failure(APIError.http(503)),
+            .success(freshPage),
+        ]
+
+        let model = CheckinListModel(
+            source: .friends,
+            fetchFirstPage: { onCached in
+                onCached(cachedPage)
+                return try results.removeFirst().get()
+            }
+        )
+
+        await model.refresh()
+        XCTAssertEqual(model.items.map(\.id), [10])
+        XCTAssertEqual(model.error, APIError.offline.localizedDescription)
+        XCTAssertTrue(model.errorIsOffline)
+
+        model.dismissError()
+        XCTAssertNil(model.error)
+        XCTAssertFalse(model.errorIsOffline)
+
+        await model.refresh()
+        XCTAssertEqual(model.error, APIError.http(503).localizedDescription)
+        XCTAssertFalse(model.errorIsOffline)
+
+        await model.refresh()
+        XCTAssertEqual(model.items.map(\.id), [11, 10])
+        XCTAssertNil(model.error)
+        XCTAssertFalse(model.errorIsOffline)
+    }
+
+    @MainActor func testOfflineErrorsClearImmediatelyOnDismissOfflineErrorsAndRefreshStart() async throws {
+        let firstPage = try page(ids: [10, 9], nextMaxId: 9)
+        let gate = Gate()
+        var firstFetchCount = 0
+
+        let model = CheckinListModel(
+            source: .friends,
+            fetchFirstPage: { _ in
+                firstFetchCount += 1
+                if firstFetchCount == 1 { return firstPage }
+                if firstFetchCount == 2 { throw APIError.offline }
+                try await gate.wait()
+                return firstPage
+            },
+            fetchMoreData: { _ in throw APIError.offline }
+        )
+
+        await model.refresh()
+        await model.loadMore()
+        XCTAssertEqual(model.moreError, APIError.offline.localizedDescription)
+        XCTAssertTrue(model.moreErrorIsOffline)
+
+        await model.refresh()
+        XCTAssertEqual(model.error, APIError.offline.localizedDescription)
+        XCTAssertTrue(model.errorIsOffline)
+
+        // Starting a new refresh clears a stale offline error immediately (before network returns).
+        let refreshing = Task { await model.refresh() }
+        await gate.untilWaiting()
+        XCTAssertNil(model.error)
+        XCTAssertFalse(model.errorIsOffline)
+        gate.release()
+        await refreshing.value
+        XCTAssertNil(model.moreError)
+        XCTAssertFalse(model.moreErrorIsOffline)
+
+        // dismissOfflineErrors clears offline pagination errors without touching non-offline ones.
+        await model.loadMore()
+        XCTAssertTrue(model.moreErrorIsOffline)
+        model.dismissOfflineErrors()
+        XCTAssertNil(model.moreError)
+        XCTAssertFalse(model.moreErrorIsOffline)
     }
 
     @MainActor func testToastToggleSuccessPostsCheckinEdited() async throws {

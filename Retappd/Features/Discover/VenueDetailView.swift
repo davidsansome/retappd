@@ -763,10 +763,26 @@ struct GroupedCheckinList: View {
     let model: CheckinListModel
     let listID: UUID
     let emptyText: String
+    @State private var connectivity = Connectivity.shared
+    @State private var isVisible = false
+
+    private var visibleTopRefreshError: String? {
+        guard !model.items.isEmpty, let error = model.error else { return nil }
+        if model.errorIsOffline && (connectivity.offlineMode || model.isRefreshing) { return nil }
+        return error
+    }
 
     var body: some View {
         // Lazy, so a row's onAppear fires as it scrolls into view and pages load one at a time.
         LazyVStack(alignment: .leading, spacing: 0) {
+            if let error = visibleTopRefreshError {
+                TaproomRefreshErrorBanner(
+                    message: error,
+                    onRetry: { Task { await model.refresh() } },
+                    onDismiss: { model.dismissError() }
+                )
+                .padding(.bottom, 12)
+            }
             ForEach(model.timeline) { entry in
                 switch entry {
                 case .header(let bucket, let isFirst):
@@ -786,17 +802,39 @@ struct GroupedCheckinList: View {
         }
         // Not tied to this view: switching tabs or chips mid-request would otherwise cancel it.
         .task { await Task { await model.loadIfNeeded() }.value }
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false }
+        .onChange(of: connectivity.offlineMode) { wasOffline, isOffline in
+            if wasOffline && !isOffline {
+                let clearedOffline = model.dismissOfflineErrors()
+                if isVisible {
+                    Task { await model.refresh() }
+                } else if model.items.isEmpty || clearedOffline || model.error != nil || model.moreError != nil {
+                    model.invalidate()
+                }
+            }
+        }
     }
 
     @ViewBuilder private var footer: some View {
         if model.items.isEmpty && (model.isRefreshing || model.isLoadingMore) {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
-        } else if let error = model.error {
-            ErrorRow(message: error) { Task { await model.refresh() } }.padding(.top, 12)
+        } else if model.items.isEmpty, let error = model.error {
+            if model.errorIsOffline && connectivity.offlineMode {
+                ErrorRow(message: error, actionTitle: "Go online") { connectivity.offlineMode = false }.padding(.top, 12)
+            } else {
+                ErrorRow(message: error) { Task { await model.refresh() } }.padding(.top, 12)
+            }
         } else if model.items.isEmpty {
             Text(emptyText).font(.callout).foregroundStyle(Taproom.muted)
         } else if model.isLoadingMore {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)
+        } else if let error = model.moreError {
+            if model.moreErrorIsOffline && connectivity.offlineMode {
+                ErrorRow(message: error, actionTitle: "Go online") { connectivity.offlineMode = false }.padding(.top, 12)
+            } else {
+                ErrorRow(message: error) { Task { await model.loadMore() } }.padding(.top, 12)
+            }
         }
     }
 }

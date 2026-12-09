@@ -1,22 +1,26 @@
 import SwiftUI
 
 /// Persistent status banner floating at the bottom of the screen (above the tab bar on root tabs)
-/// whenever check-ins are saving in the background, have failed and need a retry, or just finished.
-/// Collapses to nothing when empty.
+/// whenever check-ins are saving in the background, have failed and need a retry, just finished,
+/// or offline mode is turned on. Collapses to nothing when empty.
 struct CheckinQueueBanner: View {
     let queue: CheckinQueue
+    /// Whether to show the persistent offline-mode card at the base of the stack.
+    var showOfflineBanner: Bool = false
+    /// Called when the user taps "Go online" on the offline-mode card.
+    var onTurnOffOffline: () -> Void = {}
     /// Height of any bottom chrome (such as `TaproomTabBar` or a pushed screen's bottom bar)
     /// the banner should sit above.
     var bottomOffset: CGFloat = 0
     /// Reports the visible stack's height (including its vertical padding, excluding `bottomOffset`)
     /// so scrollable content can add matching bottom safe-area padding and never get trapped under
-    /// a persistent failed card.
+    /// persistent cards.
     var onHeightChange: ((CGFloat) -> Void)? = nil
     @State private var dismissTransition = CheckinDismissTransition.shared
     @State private var confirmDiscardJob: QueuedCheckin?
     @State private var confirmCancelJob: QueuedCheckin?
 
-    private var isVisible: Bool { !queue.jobs.isEmpty || queue.completedToast != nil }
+    private var isVisible: Bool { !queue.jobs.isEmpty || queue.completedToast != nil || showOfflineBanner }
 
     var body: some View {
         Group {
@@ -36,6 +40,9 @@ struct CheckinQueueBanner: View {
                     }
                     if let toast = queue.completedToast {
                         toastCard(toast)
+                    }
+                    if showOfflineBanner {
+                        TaproomOfflineBanner(onTurnOff: onTurnOffOffline)
                     }
                 }
                 .padding(.horizontal, Taproom.margin)
@@ -71,6 +78,7 @@ struct CheckinQueueBanner: View {
             value: queue.jobs
         )
         .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.85), value: queue.completedToast)
+        .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.85), value: showOfflineBanner)
         .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.85), value: bottomOffset)
         .confirmationDialog(
             "Discard check-in?",

@@ -177,7 +177,7 @@ struct DiscoverView: View {
         }
         if connectivity.offlineMode {
             TaproomNotice(systemImage: "clock.arrow.circlepath", title: "Offline mode is on",
-                          message: "Search shows beers and venues this phone already knows. Turn it off at the top when you have a good connection.")
+                          message: "Search shows beers and venues this phone already knows.")
         } else if model.isSlow {
             TaproomNotice(systemImage: "wifi.exclamationmark", title: "The connection is slow",
                           message: "Untappd hasn't answered yet. Go offline to search what's on this phone. It stays offline until you switch it back.") {

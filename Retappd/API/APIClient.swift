@@ -24,6 +24,11 @@ extension Error {
     var isCancellation: Bool {
         self is CancellationError || (self as? URLError)?.code == .cancelled
     }
+
+    var isOfflineError: Bool {
+        if case .offline = self as? APIError { return true }
+        return false
+    }
 }
 
 /// A request to any backend we talk to. `cacheKey` identifies its response in `ResponseCache`.

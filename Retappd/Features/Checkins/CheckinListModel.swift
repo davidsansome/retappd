@@ -35,6 +35,15 @@ final class CheckinListModel {
         }
     }
 
+    /// Error from a discrete row action (toasting or deleting), kept separate from `error`
+    /// (list refresh) so it can be surfaced immediately regardless of scroll position without
+    /// clobbering refresh state.
+    struct ActionError: Equatable {
+        var title: String
+        var message: String
+        var isOffline: Bool = false
+    }
+
     let source: Source
     /// The signed-in user, so their avatar can appear among toasters as soon as they toast.
     var me: User?
@@ -48,7 +57,10 @@ final class CheckinListModel {
     private(set) var ratingScore: Double?
     private(set) var ratingCount: Int?
     private(set) var error: String?
+    private(set) var errorIsOffline = false
     private(set) var moreError: String?
+    private(set) var moreErrorIsOffline = false
+    private(set) var actionError: ActionError?
     /// Bumped at the start of each `reload()`, so views can reload anything they show alongside.
     private(set) var reloads = 0
     /// Bumped by `reload()`. The list scrolls back to the top whenever it changes.
@@ -114,6 +126,10 @@ final class CheckinListModel {
 
     func refresh() async {
         guard !isRefreshing else { return }
+        if errorIsOffline {
+            error = nil
+            errorIsOffline = false
+        }
         generation += 1
         isRefreshing = true
         defer { isRefreshing = false }
@@ -123,14 +139,44 @@ final class CheckinListModel {
             }
             merge(fresh: page)
             error = nil
+            errorIsOffline = false
             moreError = nil
+            moreErrorIsOffline = false
         } catch {
             if error.isCancellation {
                 retryIfEmpty()
             } else {
                 self.error = error.localizedDescription
+                self.errorIsOffline = error.isOfflineError
             }
         }
+    }
+
+    func dismissError() {
+        error = nil
+        errorIsOffline = false
+    }
+
+    /// Clears only errors caused by offline mode, e.g. immediately when the user goes back online.
+    /// Returns `true` if any offline error was cleared.
+    @discardableResult
+    func dismissOfflineErrors() -> Bool {
+        var cleared = false
+        if errorIsOffline {
+            error = nil
+            errorIsOffline = false
+            cleared = true
+        }
+        if moreErrorIsOffline {
+            moreError = nil
+            moreErrorIsOffline = false
+            cleared = true
+        }
+        return cleared
+    }
+
+    func dismissActionError() {
+        actionError = nil
     }
 
     /// A first load that was cancelled (the view went away mid-request) shouldn't count, or the
@@ -177,10 +223,12 @@ final class CheckinListModel {
             if new.isEmpty || page.nextMaxId == nil || page.nextMaxId == maxId { reachedEnd = true }
             nextMaxId = page.nextMaxId
             moreError = nil
+            moreErrorIsOffline = false
         } catch {
             guard mine == generation else { return }
             if !error.isCancellation {
                 self.moreError = error.localizedDescription
+                self.moreErrorIsOffline = error.isOfflineError
             }
         }
     }
@@ -204,7 +252,13 @@ final class CheckinListModel {
             if let j = items.firstIndex(where: { $0.id == c.id }) {
                 items[j].revertToast(toasted: wasToasted, count: oldCount, toasters: oldToasters)
             }
-            self.error = "Couldn't toast: \(error.localizedDescription)"
+            if !error.isCancellation {
+                self.actionError = ActionError(
+                    title: "Couldn't toast",
+                    message: error.localizedDescription,
+                    isOffline: error.isOfflineError
+                )
+            }
         }
     }
 
@@ -217,7 +271,13 @@ final class CheckinListModel {
             NotificationCenter.default.post(name: .checkinDeleted, object: c.id)
         } catch {
             if !items.contains(where: { $0.id == c.id }) { items.insert(removed, at: min(i, items.count)) }
-            self.error = "Couldn't delete: \(error.localizedDescription)"
+            if !error.isCancellation {
+                self.actionError = ActionError(
+                    title: "Couldn't delete",
+                    message: error.localizedDescription,
+                    isOffline: error.isOfflineError
+                )
+            }
         }
     }
 

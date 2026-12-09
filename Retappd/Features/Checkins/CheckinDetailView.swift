@@ -19,7 +19,14 @@ struct CheckinDetailView: View {
     @State private var editingComment: Checkin.Comment?
     /// What was in the composer before editing a comment started, restored afterwards.
     @State private var draftBeforeEditing = ""
-    @State private var error: String?
+    private struct DetailError {
+        let message: String
+        let isOffline: Bool
+    }
+
+    @State private var error: DetailError?
+    @State private var connectivity = Connectivity.shared
+    @State private var isVisible = false
     /// The beer's prices at shops, from Metabeer, when shop prices are on and a shop has it.
     @State private var shopPrices: MetabeerOffers?
     @FocusState private var composerFocused: Bool
@@ -147,10 +154,20 @@ struct CheckinDetailView: View {
         }
         .alert("Something went wrong",
                isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } }),
-               presenting: error) { _ in
-            Button("OK") {}
-        } message: { Text($0) }
+               presenting: error) { err in
+            if err.isOffline {
+                Button("Go online") { connectivity.offlineMode = false }
+                Button("OK", role: .cancel) {}
+            } else {
+                Button("OK") {}
+            }
+        } message: { Text($0.message) }
         .task { await load() }
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false }
+        .onChange(of: connectivity.offlineMode) { wasOffline, isOffline in
+            if wasOffline && !isOffline && isVisible { Task { await load() } }
+        }
         .refreshable {
             async let checkinLoad: Void = load()
             async let prices = refreshShopPrices(beerID: checkin.beer?.bid)
@@ -178,7 +195,10 @@ struct CheckinDetailView: View {
             NotificationCenter.default.post(name: .checkinDeleted, object: checkin.id)
             dismiss()
         } catch {
-            self.error = "Couldn't delete the checkin: \(error.localizedDescription)"
+            self.error = DetailError(
+                message: "Couldn't delete the checkin: \(error.localizedDescription)",
+                isOffline: error.isOfflineError
+            )
         }
     }
 
@@ -283,7 +303,10 @@ struct CheckinDetailView: View {
             NotificationCenter.default.post(name: .checkinEdited, object: checkin)
         } catch {
             checkin.revertToast(toasted: wasToasted, count: oldCount, toasters: oldToasters)
-            self.error = "Couldn't toast: \(error.localizedDescription)"
+            self.error = DetailError(
+                message: "Couldn't toast: \(error.localizedDescription)",
+                isOffline: error.isOfflineError
+            )
         }
     }
 
@@ -372,7 +395,10 @@ struct CheckinDetailView: View {
             NotificationCenter.default.post(name: .checkinEdited, object: checkin)
         } catch {
             if let j = checkin.comments.firstIndex(where: { $0.id == c.id }) { checkin.comments[j] = c }
-            self.error = "Couldn't save the comment: \(error.localizedDescription)"
+            self.error = DetailError(
+                message: "Couldn't save the comment: \(error.localizedDescription)",
+                isOffline: error.isOfflineError
+            )
         }
     }
 
@@ -390,7 +416,10 @@ struct CheckinDetailView: View {
         } catch {
             checkin.comments.insert(c, at: min(i, checkin.comments.count))
             checkin.commentCount += 1
-            self.error = "Couldn't delete the comment: \(error.localizedDescription)"
+            self.error = DetailError(
+                message: "Couldn't delete the comment: \(error.localizedDescription)",
+                isOffline: error.isOfflineError
+            )
         }
     }
 

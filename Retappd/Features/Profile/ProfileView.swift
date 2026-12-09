@@ -22,6 +22,8 @@ struct ProfileView: View {
     @State private var confirmingBlock: UserInfo.Profile?
     @State private var friendActionError: FriendActionError?
     @State private var friendActionFeedback = 0
+    @State private var connectivity = Connectivity.shared
+    @State private var isVisible = false
 
     private struct FriendActionError {
         let title: String
@@ -87,6 +89,16 @@ struct ProfileView: View {
         .modifier(SettingsDestination(enabled: isAccountTab, username: username))
         .task(id: model.reloads) { await loadInfo() }
         .task(id: model.reloads) { if isAccountTab { await CheckInOptions.shared.loadRequests() } }
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false }
+        .onChange(of: connectivity.offlineMode) { wasOffline, isOffline in
+            // Only reload header immediately if visible; off-screen profiles reload via `model.reloads`
+            // when their invalidated `CheckinList` next appears.
+            if wasOffline && !isOffline && isVisible {
+                Task { await loadInfo() }
+                if isAccountTab { Task { await CheckInOptions.shared.loadRequests() } }
+            }
+        }
         .onChange(of: CheckInOptions.shared.friendCountChange) { old, new in
             // Someone was unfriended or a request was accepted on the Friends screen: show the new
             // count at once, then refetch from a cache that no longer holds the old one.
@@ -621,12 +633,12 @@ private struct SettingsDestination: ViewModifier {
         if enabled {
             content.navigationDestination(for: ProfileRoute.self) { route in
                 switch route {
-                case .settings: SettingsView()
-                case .friends: FriendsListView(username: username)
-                case .statistics: StatsView(username: username)
-                case .topLists: GlobalTopListsView()
-                case .blockedUsers: BlockedUsersView()
-                case .mutedUsers: MutedUsersView()
+                case .settings: SettingsView().checkinBannerScrollInset()
+                case .friends: FriendsListView(username: username).checkinBannerScrollInset()
+                case .statistics: StatsView(username: username).checkinBannerScrollInset()
+                case .topLists: GlobalTopListsView().checkinBannerScrollInset()
+                case .blockedUsers: BlockedUsersView().checkinBannerScrollInset()
+                case .mutedUsers: MutedUsersView().checkinBannerScrollInset()
                 }
             }
         } else {

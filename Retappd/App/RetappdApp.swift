@@ -95,6 +95,8 @@ struct RootTabs: View {
     @State private var keyboardHeight: CGFloat = 0
     @State private var bannerHeight: CGFloat = 0
     @State private var bottomBarTracker = TaproomBottomBarTracker.shared
+    @State private var connectivity = Connectivity.shared
+    @State private var offlineBannerFeedback = 0
 
     init(username: String) {
         self.username = username
@@ -158,10 +160,24 @@ struct RootTabs: View {
         .environment(\.checkinBannerInset, bannerHeight)
         .environment(\.tracksBottomBarForBanner, true)
         .overlay(alignment: .bottom) {
-            CheckinQueueBanner(queue: CheckinQueue.shared, bottomOffset: bannerBottomOffset) { height in
+            CheckinQueueBanner(
+                queue: CheckinQueue.shared,
+                showOfflineBanner: connectivity.offlineMode && keyboardHeight == 0,
+                onTurnOffOffline: {
+                    offlineBannerFeedback += 1
+                    connectivity.offlineMode = false
+                },
+                bottomOffset: bannerBottomOffset
+            ) { height in
                 bannerHeight = height
             }
             .ignoresSafeArea(.keyboard)
+        }
+        .sensoryFeedback(.selection, trigger: offlineBannerFeedback)
+        .onChange(of: connectivity.offlineMode) { wasOffline, isOffline in
+            if wasOffline && !isOffline {
+                returnedOnline()
+            }
         }
         .onChange(of: bannerBottomOffset, initial: true) { _, offset in
             CheckinDismissTransition.shared.fallbackBottomOffset = offset + 10
@@ -275,6 +291,16 @@ struct RootTabs: View {
         } else if page == .profile && profilePath.isEmpty {
             Task { await profile.reload() }
         }
+    }
+
+    /// Resumes lightweight root state that may have been skipped while offline mode was on.
+    /// Visible lists refresh themselves on `connectivity.offlineMode` flipping off while off-screen
+    /// lists invalidate for their next appearance, avoiding a request burst on flaky connections.
+    private func returnedOnline() {
+        if page == .feed { Task { await unread.refresh() } }
+        Task { await HadBeers.shared.refresh() }
+        Task { await VenueHistory.shared.refresh() }
+        if feed.me == nil { Task { await loadMe() } }
     }
 }
 

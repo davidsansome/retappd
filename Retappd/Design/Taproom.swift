@@ -436,8 +436,111 @@ struct TaproomOfflineSwitch: View {
     }
 }
 
+/// Persistent floating banner shown above the bottom bar whenever `Connectivity.offlineMode` is on,
+/// with a one-tap "Go online" button. Matches `CheckinQueueBanner`'s floating card chrome so both
+/// stack cleanly when active together.
+struct TaproomOfflineBanner: View {
+    var onTurnOff: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                label
+                Spacer(minLength: 4)
+                goOnlineButton(fullWidth: false)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                label
+                goOnlineButton(fullWidth: true)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .taproomCard(cornerRadius: 14)
+        .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("offlineBanner")
+    }
+
+    private var label: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "wifi.slash")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Taproom.amber)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Offline mode is on")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Taproom.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Server requests are paused")
+                    .font(.caption)
+                    .foregroundStyle(Taproom.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func goOnlineButton(fullWidth: Bool) -> some View {
+        Button("Go online", action: onTurnOff)
+            .buttonStyle(TaproomPrimaryButton(fullWidth: fullWidth, compact: true))
+            .fixedSize(horizontal: !fullWidth, vertical: false)
+            .accessibilityIdentifier("offlineBanner.goOnline")
+            .accessibilityHint("Turns off offline mode and resumes server requests")
+    }
+}
+
+/// Inline card shown at the top of a populated list when refreshing fails, so feed errors aren't
+/// buried below cached cards.
+struct TaproomRefreshErrorBanner: View {
+    let message: String
+    let onRetry: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.body)
+                    .foregroundStyle(Taproom.destructive)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Couldn't refresh")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Taproom.ink)
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(Taproom.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Taproom.muted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss error")
+                .padding(.top, -10)
+                .padding(.trailing, -10)
+            }
+            Button("Retry", action: onRetry)
+                .buttonStyle(TaproomOutlineButton())
+                .accessibilityIdentifier("checkinList.refreshError.retry")
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .taproomCard(cornerRadius: 14)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("checkinList.refreshError")
+    }
+}
+
 /// A card that tells you something about the app's state: an amber icon, a bold title and a
-/// muted message, with optional buttons under it. The offline banner and the slow-connection
+/// muted message, with optional buttons under it. The offline-mode notice and the slow-connection
 /// prompt on Discover.
 struct TaproomNotice<Actions: View>: View {
     let systemImage: String

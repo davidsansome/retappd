@@ -16,10 +16,20 @@ struct CheckinList<Header: View>: View {
     /// Tags this list's links, so its rows only show as selected for checkins it opened itself.
     @State private var listID = UUID()
     @State private var containerWidth: CGFloat = 0
+    @State private var connectivity = Connectivity.shared
+    @State private var isVisible = false
+    @State private var lastActionErrorTitle = "Something went wrong"
     @Environment(DiscoverModel.self) private var discover
     @Environment(AuthStore.self) private var auth
 
     private var isTwoColumn: Bool { containerWidth >= .twoColumnThreshold }
+    private var visibleTopRefreshError: String? {
+        guard !model.items.isEmpty, let error = model.error else { return nil }
+        // While offline mode is on (or while clearing/refreshing just after turning it off),
+        // the persistent bottom offline banner already explains why requests are paused.
+        if model.errorIsOffline && (connectivity.offlineMode || model.isRefreshing) { return nil }
+        return error
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -32,6 +42,13 @@ struct CheckinList<Header: View>: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 header().id(Self.topID)
+                if let error = visibleTopRefreshError {
+                    TaproomRefreshErrorBanner(
+                        message: error,
+                        onRetry: { Task { await model.refresh() } },
+                        onDismiss: { model.dismissError() }
+                    )
+                }
                 if isTwoColumn {
                     LazyVGrid(
                         columns: [
@@ -58,6 +75,36 @@ struct CheckinList<Header: View>: View {
         .background(Taproom.background)
         .refreshable { await model.refresh() }
         .task { await model.loadIfNeeded() }
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false }
+        .onChange(of: connectivity.offlineMode) { wasOffline, isOffline in
+            if wasOffline && !isOffline {
+                let clearedOffline = model.dismissOfflineErrors()
+                if isVisible {
+                    Task { await model.refresh() }
+                } else if model.items.isEmpty || clearedOffline || model.error != nil || model.moreError != nil {
+                    model.invalidate()
+                }
+            }
+        }
+        .onChange(of: model.actionError) { _, err in
+            if let title = err?.title { lastActionErrorTitle = title }
+        }
+        .alert(
+            lastActionErrorTitle,
+            isPresented: Binding(
+                get: { model.actionError != nil },
+                set: { if !$0 { model.dismissActionError() } }
+            ),
+            presenting: model.actionError
+        ) { err in
+            if err.isOffline {
+                Button("Go online") { connectivity.offlineMode = false }
+                Button("OK", role: .cancel) {}
+            } else {
+                Button("OK") {}
+            }
+        } message: { Text($0.message) }
         .modifier(CheckinDestinations(enabled: registersDestinations, me: model.me))
         .checkInPresentation(item: $checkInBeer) { CheckInSheet(beer: $0, venue: discover.here.first) }
         .checkInPresentation(item: $editing) { CheckInSheet(editing: $0) }
@@ -111,16 +158,22 @@ struct CheckinList<Header: View>: View {
             if model.isRefreshing {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
             } else if let e = model.error {
-                ErrorRow(message: e) { Task { await model.refresh() } }
+                if model.errorIsOffline && connectivity.offlineMode {
+                    ErrorRow(message: e, actionTitle: "Go online") { connectivity.offlineMode = false }
+                } else {
+                    ErrorRow(message: e) { Task { await model.refresh() } }
+                }
             } else {
                 Text(emptyText).foregroundStyle(Taproom.muted).frame(maxWidth: .infinity).padding(.vertical, 24)
             }
         } else if model.isLoadingMore {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
         } else if let e = model.moreError {
-            ErrorRow(message: e) { Task { await model.loadMore() } }
-        } else if let e = model.error {
-            ErrorRow(message: e) { Task { await model.refresh() } }
+            if model.moreErrorIsOffline && connectivity.offlineMode {
+                ErrorRow(message: e, actionTitle: "Go online") { connectivity.offlineMode = false }
+            } else {
+                ErrorRow(message: e) { Task { await model.loadMore() } }
+            }
         }
     }
 }
@@ -149,8 +202,8 @@ struct CheckinDestinations: ViewModifier {
         if enabled {
             content
                 .navigationDestination(for: CheckinRoute.self) { CheckinDetailView(checkin: $0.checkin, me: me) }
-                .navigationDestination(for: Venue.self) { VenueDetailView(venue: $0) }
-                .navigationDestination(for: User.self) { UserProfileView(user: $0, me: me) }
+                .navigationDestination(for: Venue.self) { VenueDetailView(venue: $0).checkinBannerScrollInset() }
+                .navigationDestination(for: User.self) { UserProfileView(user: $0, me: me).checkinBannerScrollInset() }
         } else {
             content
         }
@@ -178,12 +231,13 @@ struct ToastButton: View {
 
 struct ErrorRow: View {
     let message: String
+    var actionTitle = "Retry"
     let retry: () -> Void
 
     var body: some View {
         VStack(spacing: 8) {
             Text(message).font(.footnote).foregroundStyle(Taproom.muted).multilineTextAlignment(.center)
-            Button("Retry", action: retry).buttonStyle(TaproomOutlineButton()).frame(maxWidth: 160)
+            Button(actionTitle, action: retry).buttonStyle(TaproomOutlineButton()).frame(maxWidth: 160)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
