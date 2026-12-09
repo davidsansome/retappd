@@ -130,14 +130,20 @@ row) for lists of many checkins at one place, grouped under recency labels
   checked in at, then a stats card (Check-ins, People, This month, Yours), a "Where" card (address to Google Maps, website), and
   `TaproomPageTabs` for Menu (sections as chips) and Check-ins (Everyone / Friends chips).
   A beer leads with its brewery (a link), name, style / ABV / IBU and a 96pt label carrying the
-  `HadCorner` if you've had it, then a card with everyone's rating beside yours (with a full-width
-  Friends average row underneath when friends have rated it; the row carries a chevron and opens
-  the friends' ratings page, via `TaproomRatingCard`'s `footerLink`), a stats card,
+  `HadCorner` if you've had it, then a card with everyone's rating beside yours (when you've had
+  the beer, the "You" column carries a top-right chevron and opens your check-ins of that beer via
+  `TaproomRatingCard`'s `trailingLink`; with a full-width Friends average row underneath when
+  friends have rated it, carrying a chevron and opening the friends' ratings page via
+  `footerLink`), a stats card,
   About (expandable), Flavours (passive chips) and recent check-ins as cards with an All / Friends
   `TaproomSegmented` toggle, with "Check in"
   pinned at the bottom (hidden when the page was opened from inside the check-in screen). A
   brewery leads with its name over its type and location beside its logo, then ratings, stats, About,
   "Find them" link rows, and `TaproomPageTabs` for Beers (`BeerRow`s, "Show N more") and Check-ins.
+- **Your check-ins of a beer** (pushed from the "You" column of a beer's ratings card when you've
+  had it) leads with the brewery, the beer's name in heavy type and "Your check-ins", with your
+  rating (`TaproomRating`, 34pt) and check-in count on the right (or the count in the subtitle when
+  unrated), followed by your check-ins as `CheckinRow` cards (with `showUser: false`), newest first.
 - **Friends' ratings** (pushed from the Friends row of a beer's ratings card) leads with the
   brewery, the beer's name in heavy type and "Friends' ratings", with the friends' average
   (`TaproomRating`, 34pt) and its count on the right. Then one `.taproomCard()` per friend,

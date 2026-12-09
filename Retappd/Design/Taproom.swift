@@ -1383,6 +1383,11 @@ struct TaproomRatingCard: View {
 
     let leading: Column
     var trailing: Column? = nil
+    /// A `NavigationLink` value for the trailing column. When set, the whole trailing half opens
+    /// it, with a chevron at the top-right (the beer page's "You" column opens your check-ins of
+    /// that beer when you've had it).
+    var trailingLink: (any Hashable)? = nil
+    var trailingAccessibilityHint: String? = nil
     var footer: Column? = nil
     /// A `NavigationLink` value for the footer row. When set, the whole row opens it, with a
     /// chevron on the right (the beer page's Friends row opens the friends' ratings page).
@@ -1394,7 +1399,11 @@ struct TaproomRatingCard: View {
                 column(leading)
                 if let trailing {
                     Rectangle().fill(Taproom.border).frame(width: 1)
-                    column(trailing)
+                    if let trailingLink {
+                        linkedColumn(trailing, value: trailingLink, hint: trailingAccessibilityHint)
+                    } else {
+                        column(trailing)
+                    }
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -1412,9 +1421,29 @@ struct TaproomRatingCard: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func column(_ c: Column) -> some View {
+    /// A column as a link. Takes the value's concrete type so `NavigationLink(value:)` pushes it
+    /// as that type, matching the stack's `navigationDestination(for:)`.
+    private func linkedColumn<V: Hashable>(_ c: Column, value: V, hint: String?) -> AnyView {
+        AnyView(
+            NavigationLink(value: value) { column(c, showsChevron: true) }
+                .buttonStyle(TaproomRowStyle())
+                .accessibilityAddTraits(.isLink)
+                .optionalAccessibilityHint(hint)
+                .optionalAccessibilityID(c.accessibilityID)
+        )
+    }
+
+    private func column(_ c: Column, showsChevron: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(c.title).font(.caption.weight(.semibold)).foregroundStyle(Taproom.muted)
+            HStack(alignment: .center, spacing: 4) {
+                Text(c.title).font(.caption.weight(.semibold)).foregroundStyle(Taproom.muted)
+                if showsChevron {
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .bold)).foregroundStyle(Taproom.glassRim)
+                        .accessibilityHidden(true)
+                }
+            }
             if c.isLoading {
                 HStack(alignment: .lastTextBaseline, spacing: 34 * 0.16) {
                     Text("3.80")
@@ -1427,13 +1456,12 @@ struct TaproomRatingCard: View {
                 }
                 .fixedSize()
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(c.title): loading")
+                .accessibilityLabel("loading")
             } else if let rating = c.rating, rating > 0 {
                 TaproomRating(rating: rating, size: 34)
             } else {
                 Text(c.empty).font(.system(size: 22, weight: .heavy)).tracking(-0.4).foregroundStyle(Taproom.muted)
                     .frame(minHeight: 34, alignment: .leading)
-                    .accessibilityLabel("\(c.title): \(c.empty)")
             }
             if let caption = c.caption {
                 Text(caption).font(.caption).foregroundStyle(Taproom.muted)
@@ -1441,9 +1469,11 @@ struct TaproomRatingCard: View {
                     .accessibilityHidden(c.isLoading || c.isCaptionLoading)
             }
         }
+        .foregroundStyle(Taproom.ink)
         .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .optionalAccessibilityID(c.accessibilityID)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .combine)
+        .optionalAccessibilityID(showsChevron ? nil : c.accessibilityID)
     }
 
     /// The footer row as a link. Takes the value's concrete type so `NavigationLink(value:)`
@@ -1453,6 +1483,7 @@ struct TaproomRatingCard: View {
             NavigationLink(value: value) { footerRow(c, showsChevron: true) }
                 .buttonStyle(TaproomRowStyle())
                 .accessibilityAddTraits(.isLink)
+                .optionalAccessibilityID(c.accessibilityID)
         )
     }
 
@@ -1479,12 +1510,11 @@ struct TaproomRatingCard: View {
                 }
                 .fixedSize()
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(c.title): loading")
+                .accessibilityLabel("loading")
             } else if let rating = c.rating, rating > 0 {
                 TaproomRating(rating: rating, size: 26)
             } else {
                 Text(c.empty).font(.system(size: 18, weight: .heavy)).tracking(-0.3).foregroundStyle(Taproom.muted)
-                    .accessibilityLabel("\(c.title): \(c.empty)")
             }
             if showsChevron {
                 Image(systemName: "chevron.right")
@@ -1496,13 +1526,17 @@ struct TaproomRatingCard: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .accessibilityElement(children: .combine)
-        .optionalAccessibilityID(c.accessibilityID)
+        .optionalAccessibilityID(showsChevron ? nil : c.accessibilityID)
     }
 }
 
 private extension View {
     @ViewBuilder func optionalAccessibilityID(_ id: String?) -> some View {
         if let id { accessibilityIdentifier(id) } else { self }
+    }
+
+    @ViewBuilder func optionalAccessibilityHint(_ hint: String?) -> some View {
+        if let hint { accessibilityHint(hint) } else { self }
     }
 }
 

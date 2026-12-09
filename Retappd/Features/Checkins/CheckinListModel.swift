@@ -8,7 +8,7 @@ final class CheckinListModel {
         case friends
         case user(String)
         case venue(Int, friendsOnly: Bool)
-        case beer(Int, friendsOnly: Bool = false)
+        case beer(Int, filter: APIRequest.BeerCheckinFilter? = nil)
         case brewery(Int)
 
         func request(maxId: Int? = nil) -> APIRequest {
@@ -16,7 +16,7 @@ final class CheckinListModel {
             case .friends: .friendFeed(maxId: maxId)
             case .user(let u): .userCheckins(u, maxId: maxId)
             case .venue(let id, let friendsOnly): .venueCheckins(id, friendsOnly: friendsOnly, maxId: maxId)
-            case .beer(let id, let friendsOnly): .beerCheckins(id, friendsOnly: friendsOnly, maxId: maxId)
+            case .beer(let id, let filter): .beerCheckins(id, filter: filter, maxId: maxId)
             case .brewery(let id): .breweryCheckins(id, maxId: maxId)
             }
         }
@@ -54,6 +54,10 @@ final class CheckinListModel {
     private(set) var isRefreshing = false
     private(set) var isLoadingMore = false
     private(set) var reachedEnd = false
+    /// True after a refresh completes without error; unaffected by later toast/delete errors.
+    private(set) var lastRefreshSucceeded = false
+    /// True once a refresh has succeeded and the server reported no further pages.
+    var hasLoadedAll: Bool { lastRefreshSucceeded && !isRefreshing && (reachedEnd || nextMaxId == nil) }
     private(set) var ratingScore: Double?
     private(set) var ratingCount: Int?
     private(set) var error: String?
@@ -138,6 +142,7 @@ final class CheckinListModel {
                 if items.isEmpty { apply(cached, replacing: true) }
             }
             merge(fresh: page)
+            lastRefreshSucceeded = true
             error = nil
             errorIsOffline = false
             moreError = nil
@@ -146,6 +151,7 @@ final class CheckinListModel {
             if error.isCancellation {
                 retryIfEmpty()
             } else {
+                lastRefreshSucceeded = false
                 self.error = error.localizedDescription
                 self.errorIsOffline = error.isOfflineError
             }
@@ -268,7 +274,7 @@ final class CheckinListModel {
         let removed = items.remove(at: i)
         do {
             _ = try await UntappdAPI.shared.data(.deleteCheckin(c.id))
-            NotificationCenter.default.post(name: .checkinDeleted, object: c.id)
+            NotificationCenter.default.post(name: .checkinDeleted, object: c.id, userInfo: c.beer.map { ["bid": $0.bid] })
         } catch {
             if !items.contains(where: { $0.id == c.id }) { items.insert(removed, at: min(i, items.count)) }
             if !error.isCancellation {

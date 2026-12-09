@@ -25,8 +25,8 @@ final class BeerModel {
         friendsCheckins: CheckinListModel? = nil
     ) {
         self.beer = beer
-        self.checkins = checkins ?? CheckinListModel(source: .beer(beer.bid, friendsOnly: false))
-        self.friendsCheckins = friendsCheckins ?? CheckinListModel(source: .beer(beer.bid, friendsOnly: true))
+        self.checkins = checkins ?? CheckinListModel(source: .beer(beer.bid, filter: nil))
+        self.friendsCheckins = friendsCheckins ?? CheckinListModel(source: .beer(beer.bid, filter: .friends))
     }
 
     var isLoadingDetails: Bool { info == nil && !detailsLoaded }
@@ -243,6 +243,26 @@ struct BeerView: View {
             _ = await (details, checkins)
             if case .updated(let refreshed) = await prices { shopPrices = refreshed }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .checkinDeleted)) { n in
+            guard let id = n.object as? Int else { return }
+            let deletedBid = n.userInfo?["bid"] as? Int
+            let wasInLists = model.checkins.items.contains { $0.id == id }
+                || model.friendsCheckins.items.contains { $0.id == id }
+            model.checkins.remove(id: id)
+            model.friendsCheckins.remove(id: id)
+            if deletedBid == model.beer.bid || (deletedBid == nil && wasInLists) {
+                Task { await model.load(force: true) }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .checkinEdited)) { n in
+            guard let c = n.object as? Checkin else { return }
+            model.checkins.replace(c)
+            model.friendsCheckins.replace(c)
+            let ratingChanged = (n.userInfo?["ratingChanged"] as? Bool) == true
+            if ratingChanged && c.beer?.bid == model.beer.bid {
+                Task { await model.load(force: true) }
+            }
+        }
         .checkInPresentation(item: $checkInBeer, onDismiss: {
             if shouldDismissAfterCheckIn {
                 shouldDismissAfterCheckIn = false
@@ -374,6 +394,10 @@ struct BeerView: View {
                     isCaptionLoading: model.isLoadingDetails,
                     accessibilityID: "beer.ratings.you"
                 ),
+            trailingLink: model.hadIt
+                ? BeerBreweryRoute.userBeerCheckins(model.beer, rating: model.yourRating, count: model.info?.stats?.yours)
+                : nil,
+            trailingAccessibilityHint: model.hadIt ? "Shows your check-ins of this beer" : nil,
             footer: model.friendsRating.map { rating in
                 .init(
                     title: "Friends",

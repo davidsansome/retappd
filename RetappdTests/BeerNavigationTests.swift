@@ -95,4 +95,18 @@ final class BeerNavigationTests: XCTestCase {
         sheetWithCallback.onComplete?()
         XCTAssertTrue(completed)
     }
+
+    func testUserBeerCheckinsRouteDefaultsAndEquality() {
+        let implicit = BeerBreweryRoute.userBeerCheckins(sampleBeer)
+        let explicit = BeerBreweryRoute.userBeerCheckins(sampleBeer, rating: nil, count: nil)
+        let rated = BeerBreweryRoute.userBeerCheckins(sampleBeer, rating: 4.0, count: 3)
+        let ratedDup = BeerBreweryRoute.userBeerCheckins(sampleBeer, rating: 4.0, count: 3)
+        let other = BeerBreweryRoute.userBeerCheckins(otherBeer, rating: 4.0, count: 3)
+
+        XCTAssertEqual(implicit, explicit)
+        XCTAssertEqual(rated, ratedDup)
+        XCTAssertEqual(rated.hashValue, ratedDup.hashValue)
+        XCTAssertNotEqual(implicit, rated)
+        XCTAssertNotEqual(rated, other)
+    }
 }

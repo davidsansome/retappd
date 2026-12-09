@@ -997,6 +997,7 @@ final class CheckinQueue: CheckinBackgroundTransportDelegate {
             showToast("Checked in \(job.beerName)")
         case .edit(let draft):
             if var updated = editingCheckins.removeValue(forKey: job.id) {
+                let oldRating = updated.rating
                 updated.rating = draft.rating > 0 ? draft.rating : nil
                 updated.comment = draft.shout.isEmpty ? draft.originalComment : draft.shout
                 updated.servingType = draft.servingTypeName ?? draft.originalServingType
@@ -1005,7 +1006,12 @@ final class CheckinQueue: CheckinBackgroundTransportDelegate {
                 if job.hasPhoto, let d = photoDestinationURL {
                     updated.photo = Checkin.Photo(small: d, medium: d, large: d)
                 }
-                notificationCenter.post(name: .checkinEdited, object: updated)
+                let ratingChanged = oldRating != updated.rating
+                notificationCenter.post(
+                    name: .checkinEdited,
+                    object: updated,
+                    userInfo: ratingChanged ? ["ratingChanged": true] : nil
+                )
             } else {
                 // App was killed and relaunched before edit finished: trigger a feed/profile refresh.
                 notificationCenter.post(name: .didCheckIn, object: nil)

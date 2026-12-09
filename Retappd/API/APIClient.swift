@@ -645,12 +645,22 @@ extension APIRequest {
         return APIRequest(path: "/v4/beer/info/\(bid)", query: q)
     }
 
-    /// Recent checkins of a beer by everyone, newest first, paged with `max_id`. The docs only
-    /// show `type=friends` (marked required, though it's the filter); leaving it off is assumed to
-    /// mean everyone, as for the venue feed.
-    static func beerCheckins(_ bid: Int, friendsOnly: Bool = false, maxId: Int? = nil, limit: Int = 25) -> APIRequest {
+    /// Which subset of a beer's check-ins `GET /v4/beer/checkins/{bid}` returns.
+    enum BeerCheckinFilter: String, Equatable, Sendable {
+        /// Friends' check-ins of the beer (`type=friends`).
+        case friends = "friends"
+        /// Only the signed-in user's own check-ins of the beer (`type=filter`), matching what the
+        /// official app sends when opening the "You" check-ins feed; verified live on 2026-12-09.
+        case you = "filter"
+    }
+
+    /// Recent checkins of a beer, newest first, paged with `max_id`. Pass `filter: nil` for
+    /// everyone's public check-ins, `.friends` for friends' (`type=friends`), or `.you` for only
+    /// the signed-in user's own check-ins (`type=filter`, verified live on 2026-12-09: returns
+    /// standard `pagination` + `checkins` and stops with empty `max_id` or `pagination: null`).
+    static func beerCheckins(_ bid: Int, filter: BeerCheckinFilter? = nil, maxId: Int? = nil, limit: Int = 25) -> APIRequest {
         var q = ["limit": "\(limit)"]
-        if friendsOnly { q["type"] = "friends" }
+        if let filter { q["type"] = filter.rawValue }
         if let maxId { q["max_id"] = "\(maxId)" }
         return APIRequest(path: "/v4/beer/checkins/\(bid)", query: q)
     }

@@ -9,6 +9,8 @@ struct CheckinList<Header: View>: View {
     /// navigation stack should, as SwiftUI ignores (and warns about) repeats further up the stack.
     var registersDestinations = true
     var emptyText = "No checkins yet."
+    /// When set, shows this title in the inline navigation bar once scrolled past the header.
+    var scrollTitle: String? = nil
     @ViewBuilder var header: () -> Header
     @State private var checkInBeer: BeerLite?
     @State private var editing: Checkin?
@@ -71,6 +73,7 @@ struct CheckinList<Header: View>: View {
             .frame(maxWidth: .infinity)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
+        .modifier(OptionalScrollTitle(title: scrollTitle))
         .foregroundStyle(Taproom.ink)
         .background(Taproom.background)
         .refreshable { await model.refresh() }
@@ -180,9 +183,23 @@ struct CheckinList<Header: View>: View {
 
 extension CheckinList where Header == EmptyView {
     init(model: CheckinListModel, showUser: Bool = true, showActions: Bool = false,
-         registersDestinations: Bool = true, emptyText: String = "No checkins yet.") {
+         registersDestinations: Bool = true, emptyText: String = "No checkins yet.",
+         scrollTitle: String? = nil) {
         self.init(model: model, showUser: showUser, showActions: showActions,
-                  registersDestinations: registersDestinations, emptyText: emptyText) { EmptyView() }
+                  registersDestinations: registersDestinations, emptyText: emptyText,
+                  scrollTitle: scrollTitle) { EmptyView() }
+    }
+}
+
+private struct OptionalScrollTitle: ViewModifier {
+    let title: String?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let title {
+            content.taproomScrollTitle(title)
+        } else {
+            content
+        }
     }
 }
 

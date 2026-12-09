@@ -50,7 +50,7 @@ final class FriendRatingsModel {
         self.beer = beer
         self.meID = meID
         self.fetchPage = fetchPage ?? { maxId, onCached in
-            let req = APIRequest.beerCheckins(beer.bid, friendsOnly: true, maxId: maxId)
+            let req = APIRequest.beerCheckins(beer.bid, filter: .friends, maxId: maxId)
             if maxId == nil {
                 return try await cacheThenNetwork(req, as: CheckinPage.self, onCached: onCached)
             }

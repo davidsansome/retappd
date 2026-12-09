@@ -14,6 +14,8 @@ enum BeerBreweryRoute: Hashable {
     case beer(BeerLite, venue: Venue? = nil)
     /// Which friends have had a beer, with their ratings and each of their check-ins.
     case friendRatings(BeerLite)
+    /// The signed-in user's own check-ins of a beer.
+    case userBeerCheckins(BeerLite, rating: Double? = nil, count: Int? = nil)
     case brewery(BreweryPreview)
     case badge(Checkin.Badge)
     case userLists(username: String, displayName: String?)
@@ -50,6 +52,8 @@ extension View {
             switch route {
             case .beer(let beer, let venue): BeerView(beer: beer, venue: venue)
             case .friendRatings(let beer): FriendRatingsView(beer: beer).checkinBannerScrollInset()
+            case .userBeerCheckins(let beer, let rating, let count):
+                UserBeerCheckinsView(beer: beer, initialRating: rating, initialCount: count).checkinBannerScrollInset()
             case .brewery(let brewery): BreweryView(brewery: brewery).checkinBannerScrollInset()
             case .badge(let badge): BadgeView(badge: badge).checkinBannerScrollInset()
             case .userLists(let username, let displayName): UserListsView(username: username, displayName: displayName).checkinBannerScrollInset()

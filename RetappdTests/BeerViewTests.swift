@@ -93,15 +93,96 @@ final class BeerViewTests: XCTestCase {
     }
 
     func testBeerCheckinSourceRequests() {
-        let allReq = CheckinListModel.Source.beer(42, friendsOnly: false).request(maxId: 99)
+        let allReq = CheckinListModel.Source.beer(42, filter: nil).request(maxId: 99)
         XCTAssertEqual(allReq.path, "/v4/beer/checkins/42")
         XCTAssertNil(allReq.query["type"])
         XCTAssertEqual(allReq.query["max_id"], "99")
 
-        let friendsReq = CheckinListModel.Source.beer(42, friendsOnly: true).request(maxId: 99)
+        let friendsReq = CheckinListModel.Source.beer(42, filter: .friends).request(maxId: 99)
         XCTAssertEqual(friendsReq.path, "/v4/beer/checkins/42")
         XCTAssertEqual(friendsReq.query["type"], "friends")
         XCTAssertEqual(friendsReq.query["max_id"], "99")
+
+        let yourReq = CheckinListModel.Source.beer(42, filter: .you).request(maxId: 99)
+        XCTAssertEqual(yourReq.path, "/v4/beer/checkins/42")
+        XCTAssertEqual(yourReq.query["type"], "filter")
+        XCTAssertEqual(yourReq.query["max_id"], "99")
+    }
+
+    @MainActor
+    func testCheckinListModelHasLoadedAll() async throws {
+        let singlePageJSON = """
+        {"meta":{"code":200},"response":{
+          "pagination": {"next_url": "", "max_id": ""},
+          "checkins": {"count": 2, "items": [
+            {"checkin_id": 200, "rating_score": 4.25, "venue": []},
+            {"checkin_id": 100, "rating_score": 3.75, "venue": []}
+          ]}
+        }}
+        """
+        let singlePage = try UntappdAPI.decode(CheckinPage.self, from: Data(singlePageJSON.utf8))
+        let singleList = CheckinListModel(
+            source: .beer(42, filter: .you),
+            fetchFirstPage: { _ in singlePage }
+        )
+        XCTAssertFalse(singleList.hasLoadedAll)
+        await singleList.loadIfNeeded()
+        XCTAssertTrue(singleList.hasLoadedAll)
+        XCTAssertEqual(singleList.items.map(\.id), [200, 100])
+
+        let pagedJSON = """
+        {"meta":{"code":200},"response":{
+          "pagination": {"max_id": 100},
+          "checkins": {"count": 1, "items": [{"checkin_id": 200, "rating_score": 4.25, "venue": []}]}
+        }}
+        """
+        let paged = try UntappdAPI.decode(CheckinPage.self, from: Data(pagedJSON.utf8))
+        let pagedList = CheckinListModel(
+            source: .beer(42, filter: .you),
+            fetchFirstPage: { _ in paged }
+        )
+        await pagedList.loadIfNeeded()
+        XCTAssertFalse(pagedList.hasLoadedAll)
+
+        // A failed toast sets `actionError` but must not invalidate `hasLoadedAll`.
+        struct ToastBoom: LocalizedError { var errorDescription: String? { "Nope" } }
+        let toastFailList = CheckinListModel(
+            source: .beer(42, filter: .you),
+            fetchFirstPage: { _ in singlePage },
+            sendToastToggle: { _ in throw ToastBoom() }
+        )
+        await toastFailList.loadIfNeeded()
+        XCTAssertTrue(toastFailList.hasLoadedAll)
+        await toastFailList.toggleToast(toastFailList.items[0])
+        XCTAssertNotNil(toastFailList.actionError)
+        XCTAssertTrue(toastFailList.hasLoadedAll)
+    }
+
+    func testUserBeerCheckinsHeaderState() {
+        // Before all pages load: uses initial rating and count carried from the beer page.
+        let initial = UserBeerCheckinsHeaderState(rating: 4.25, initialCount: 5, loadedCount: 0, hasLoadedAll: false)
+        XCTAssertEqual(initial.displayedRating ?? 0, 4.25, accuracy: 0.0001)
+        XCTAssertEqual(initial.displayedCount, 5)
+        XCTAssertEqual(initial.countText, "5 check-ins")
+        XCTAssertEqual(initial.subtitle, "Your check-ins")
+
+        // After loading all pages: uses exact loaded count.
+        let loaded = UserBeerCheckinsHeaderState(rating: 4.25, initialCount: 5, loadedCount: 2, hasLoadedAll: true)
+        XCTAssertEqual(loaded.displayedCount, 2)
+        XCTAssertEqual(loaded.countText, "2 check-ins")
+
+        // Singular count, unrated: count appears in subtitle instead of under the rating.
+        let unrated = UserBeerCheckinsHeaderState(rating: nil, initialCount: 1, loadedCount: 1, hasLoadedAll: true)
+        XCTAssertNil(unrated.displayedRating)
+        XCTAssertEqual(unrated.countText, "1 check-in")
+        XCTAssertEqual(unrated.subtitle, "Your check-ins · 1 check-in")
+
+        // All check-ins deleted: clears both rating and count.
+        let empty = UserBeerCheckinsHeaderState(rating: 4.25, initialCount: 5, loadedCount: 0, hasLoadedAll: true)
+        XCTAssertNil(empty.displayedRating)
+        XCTAssertEqual(empty.displayedCount, 0)
+        XCTAssertNil(empty.countText)
+        XCTAssertEqual(empty.subtitle, "Your check-ins")
     }
 
     @MainActor
@@ -123,11 +204,11 @@ final class BeerViewTests: XCTestCase {
         var allRefreshes = 0
         var friendsRefreshes = 0
         let allList = CheckinListModel(
-            source: .beer(42, friendsOnly: false),
+            source: .beer(42, filter: nil),
             fetchFirstPage: { _ in allRefreshes += 1; return allPage }
         )
         let friendsList = CheckinListModel(
-            source: .beer(42, friendsOnly: true),
+            source: .beer(42, filter: .friends),
             fetchFirstPage: { _ in friendsRefreshes += 1; return friendsPage }
         )
 

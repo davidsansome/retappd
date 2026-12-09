@@ -192,7 +192,7 @@ struct CheckinDetailView: View {
         defer { deleting = false }
         do {
             _ = try await UntappdAPI.shared.data(.deleteCheckin(checkin.id))
-            NotificationCenter.default.post(name: .checkinDeleted, object: checkin.id)
+            NotificationCenter.default.post(name: .checkinDeleted, object: checkin.id, userInfo: checkin.beer.map { ["bid": $0.bid] })
             dismiss()
         } catch {
             self.error = DetailError(
