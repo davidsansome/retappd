@@ -4,6 +4,9 @@ options:
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
+  postGenCommand: |
+    mkdir -p Retappd.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+    cp Package.resolved Retappd.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 settings:
   base:
     SWIFT_VERSION: "5.0"

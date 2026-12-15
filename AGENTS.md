@@ -17,6 +17,11 @@ When you need a new shared style, add it to `Taproom.swift` and describe it in D
 - The Xcode project is generated from `project.yml` and isn't committed. Run
   `xcodegen generate` after adding, removing or renaming files, and after pulling changes
   that do.
+- `Package.resolved` at the repository root is copied into `Retappd.xcodeproj` by XcodeGen's
+  `postGenCommand` (required by Xcode Cloud, which disables automatic package resolution). After
+  adding or updating SwiftPM packages in `project.yml`, re-resolve packages and copy
+  `Retappd.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` back to
+  `Package.resolved`.
 - Run the unit tests (`RetappdTests`) with `xcodebuild … test` before committing; CI doesn't
   run them.
 - Info.plist keys (permission prompts and so on) are `INFOPLIST_KEY_…` settings in
