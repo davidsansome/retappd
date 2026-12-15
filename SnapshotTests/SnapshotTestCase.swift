@@ -170,6 +170,7 @@ class SnapshotTestCase: XCTestCase {
         _ view: V,
         named name: String,
         style: UIUserInterfaceStyle = .light,
+        drawHierarchyInKeyWindow: Bool = true,
         settleDuration: TimeInterval = 0.25,
         settleUntil: (() -> Bool)? = nil,
         file: StaticString = #filePath,
@@ -245,13 +246,18 @@ class SnapshotTestCase: XCTestCase {
             traits: resolvedTraits
         )
 
+        // Headless CI software-Metal rendering of Liquid Glass / blur effects under
+        // `drawHierarchyInKeyWindow: true` has 1–3% pixel variance vs. local GPUs.
+        let precision: Float = drawHierarchyInKeyWindow ? 0.96 : 0.99
+        let perceptualPrecision: Float = drawHierarchyInKeyWindow ? 0.94 : 0.98
+
         assertSnapshot(
             of: vc,
             as: .image(
                 on: resolvedConfig,
-                drawHierarchyInKeyWindow: true,
-                precision: 0.99,
-                perceptualPrecision: 0.98,
+                drawHierarchyInKeyWindow: drawHierarchyInKeyWindow,
+                precision: precision,
+                perceptualPrecision: perceptualPrecision,
                 traits: resolvedConfig.traits
             ),
             named: "\(platformTag)-\(name)",
