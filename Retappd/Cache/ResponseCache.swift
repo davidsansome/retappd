@@ -19,8 +19,8 @@ actor ResponseCache {
 
     init() {
         #if DEBUG
-        if ScreenshotDemo.isEnabled {
-            dir = FileManager.default.temporaryDirectory.appendingPathComponent("retappd-demo-responses", isDirectory: true)
+        if ScreenshotDemo.isEnabled || AppClock.isRunningTests {
+            dir = FileManager.default.temporaryDirectory.appendingPathComponent("retappd-test-responses", isDirectory: true)
         } else {
             dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("responses", isDirectory: true)

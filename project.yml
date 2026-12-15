@@ -11,6 +11,10 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: 7B2GP77Y4A
     CODE_SIGN_STYLE: Automatic
+packages:
+  SnapshotTesting:
+    url: https://github.com/pointfreeco/swift-snapshot-testing
+    exactVersion: "1.18.9"
 targets:
   Retappd:
     type: application
@@ -86,6 +90,23 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+  SnapshotTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: SnapshotTests
+        excludes:
+          - "**/__Snapshots__/**"
+    dependencies:
+      - target: Retappd
+      - package: SnapshotTesting
+        product: SnapshotTesting
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Retappd.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Retappd"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
   Retappd:
     build:
@@ -95,3 +116,11 @@ schemes:
     test:
       targets:
         - RetappdTests
+  SnapshotTests:
+    build:
+      targets:
+        Retappd: [build, test]
+        SnapshotTests: [test]
+    test:
+      targets:
+        - SnapshotTests

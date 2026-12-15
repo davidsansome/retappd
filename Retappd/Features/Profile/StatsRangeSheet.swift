@@ -15,7 +15,7 @@ struct StatsRangeSheet: View {
     private enum Field { case start, end }
 
     init(start: Date, end: Date, earliest: Date, latest: Date, onDone: @escaping (Date, Date) -> Void) {
-        let cal = Calendar.current
+        let cal = AppClock.current.calendar
         let hi = cal.startOfDay(for: latest)
         let lo = min(cal.startOfDay(for: earliest), hi)
         let clampedStart = min(max(cal.startOfDay(for: start), lo), hi)
@@ -27,8 +27,8 @@ struct StatsRangeSheet: View {
         self.onDone = onDone
     }
 
-    private var hi: Date { Calendar.current.startOfDay(for: latest) }
-    private var lo: Date { min(Calendar.current.startOfDay(for: earliest), hi) }
+    private var hi: Date { AppClock.current.calendar.startOfDay(for: latest) }
+    private var lo: Date { min(AppClock.current.calendar.startOfDay(for: earliest), hi) }
 
     var body: some View {
         NavigationStack {
@@ -72,14 +72,14 @@ struct StatsRangeSheet: View {
 
     private var startBinding: Binding<Date> {
         Binding(get: { start }, set: {
-            let d = min(max(Calendar.current.startOfDay(for: $0), lo), hi)
+            let d = min(max(AppClock.current.calendar.startOfDay(for: $0), lo), hi)
             start = d
             if end < d { end = d }
         })
     }
     private var endBinding: Binding<Date> {
         Binding(get: { end }, set: {
-            end = min(max(Calendar.current.startOfDay(for: $0), start), hi)
+            end = min(max(AppClock.current.calendar.startOfDay(for: $0), start), hi)
         })
     }
 

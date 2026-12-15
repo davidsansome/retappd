@@ -1,0 +1,48 @@
+name: Snapshot Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  snapshots:
+    name: Snapshots (${{ matrix.platform }})
+    # GitHub-hosted Xcode 27 arm64 runner image (includes Xcode 27.0–27.2 and iOS 27.0 runtime,
+    # matching the pinned IOS_RUNTIME in scripts/snapshot-tests.sh).
+    runs-on: xcode-27
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [iphone, ipad]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Run snapshot tests
+        run: |
+          scripts/snapshot-tests.sh \
+            --platform "${{ matrix.platform }}" \
+            --result-dir "${{ runner.temp }}/snapshot-results"
+
+      - name: Upload failure diffs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-diffs-${{ matrix.platform }}
+          path: ${{ runner.temp }}/snapshot-results/*.xcresult
+          retention-days: 7

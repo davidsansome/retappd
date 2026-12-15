@@ -576,7 +576,16 @@ enum RelativeTime {
 
     /// A compact age for tight rows: "now", "12m", "5h", "Yesterday", "3d", then "14 Sep", or
     /// "Jun 2025" in an earlier year.
-    static func short(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+    static func short(
+        _ date: Date,
+        now: Date? = nil,
+        calendar: Calendar? = nil,
+        locale: Locale? = nil
+    ) -> String {
+        let clock = AppClock.current
+        let now = now ?? clock.now
+        let calendar = calendar ?? clock.calendar
+        let locale = locale ?? clock.locale
         let age = now.timeIntervalSince(date)
         if age < 60 { return "now" }
         if age < 3600 { return "\(Int(age / 60))m" }
@@ -586,7 +595,8 @@ enum RelativeTime {
         }
         if age < 7 * 86_400 { return "\(max(2, Int(age / 86_400)))d" }
         let sameYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
-        return date.formatted(sameYear ? .dateTime.day().month(.abbreviated) : .dateTime.month(.abbreviated).year())
+        let base = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).locale(locale)
+        return date.formatted(sameYear ? base.day().month(.abbreviated) : base.month(.abbreviated).year())
     }
 
     /// Buckets for grouping a list by how recent each item is.
@@ -602,7 +612,10 @@ enum RelativeTime {
             }
         }
 
-        init(_ date: Date, now: Date = .now, calendar: Calendar = .current) {
+        init(_ date: Date, now: Date? = nil, calendar: Calendar? = nil) {
+            let clock = AppClock.current
+            let now = now ?? clock.now
+            let calendar = calendar ?? clock.calendar
             let age = now.timeIntervalSince(date)
             if age < 3600 { self = .lastHour }
             else if calendar.isDate(date, inSameDayAs: now) { self = .today }
@@ -614,20 +627,36 @@ enum RelativeTime {
     }
 
     /// "16 minutes ago" within the last day, otherwise an absolute date and time.
-    static func string(_ date: Date, now: Date = .now) -> String {
+    static func string(
+        _ date: Date,
+        now: Date? = nil,
+        calendar: Calendar? = nil,
+        locale: Locale? = nil
+    ) -> String {
+        let clock = AppClock.current
+        let now = now ?? clock.now
+        let calendar = calendar ?? clock.calendar
+        let locale = locale ?? clock.locale
         let age = now.timeIntervalSince(date)
         if age < 60 { return "just now" }
         if age < 86_400 {
             if Thread.isMainThread {
-                return MainActor.assumeIsolated { relative.localizedString(for: date, relativeTo: now) }
+                return MainActor.assumeIsolated {
+                    if relative.calendar != calendar { relative.calendar = calendar }
+                    if relative.locale != locale { relative.locale = locale }
+                    return relative.localizedString(for: date, relativeTo: now)
+                }
             }
             let f = RelativeDateTimeFormatter()
             f.unitsStyle = .full
+            f.calendar = calendar
+            f.locale = locale
             return f.localizedString(for: date, relativeTo: now)
         }
-        let sameYear = Calendar.current.isDate(date, equalTo: now, toGranularity: .year)
+        let sameYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
+        let base = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).locale(locale)
         return date.formatted(sameYear
-            ? .dateTime.day().month(.abbreviated).hour().minute()
-            : .dateTime.day().month(.abbreviated).year().hour().minute())
+            ? base.day().month(.abbreviated).hour().minute()
+            : base.day().month(.abbreviated).year().hour().minute())
     }
 }

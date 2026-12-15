@@ -100,6 +100,15 @@ final class UntappdAPI: @unchecked Sendable {
         set { lock.withLock { _onRequestOutcome = newValue } }
     }
 
+    #if DEBUG
+    private var _testStub: (@Sendable (APIRequest) async throws -> Data)?
+    /// In-memory response stub for snapshot/unit tests; bypasses `URLSession` when non-nil.
+    var testStub: (@Sendable (APIRequest) async throws -> Data)? {
+        get { lock.withLock { _testStub } }
+        set { lock.withLock { _testStub = newValue } }
+    }
+    #endif
+
     /// How many requests have started so far; each takes the next number as it starts.
     var currentSequence: Int { lock.withLock { sequence } }
     private func nextSequence() -> Int { lock.withLock { sequence += 1; return sequence } }
@@ -154,6 +163,11 @@ final class UntappdAPI: @unchecked Sendable {
     /// Fetches raw bytes and validates the envelope. Only valid responses are returned (and so cached).
     func data(_ r: APIRequest) async throws -> Data {
         if isOffline { throw APIError.offline }
+        #if DEBUG
+        if let stub = testStub {
+            return try await stub(r)
+        }
+        #endif
         let started = nextSequence()
         let clock = ContinuousClock()
         let begin = clock.now

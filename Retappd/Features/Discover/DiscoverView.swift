@@ -508,10 +508,28 @@ struct VerifiedBadge: View {
 
 enum Distance {
     static func string(_ metres: Double) -> String {
+        string(metres, locale: AppClock.current.locale)
+    }
+
+    static func string(_ metres: Double, locale: Locale) -> String {
         let m = Measurement(value: metres, unit: UnitLength.meters)
-        if Locale.current.measurementSystem == .metric && metres < 1000 {
-            return m.formatted(.measurement(width: .abbreviated, usage: .road, numberFormatStyle: .number.precision(.fractionLength(0))))
+        if locale.measurementSystem == .metric && metres < 1000 {
+            return m.formatted(
+                Measurement<UnitLength>.FormatStyle(
+                    width: .abbreviated,
+                    locale: locale,
+                    usage: .road,
+                    numberFormatStyle: .number.precision(.fractionLength(0)).locale(locale)
+                )
+            )
         }
-        return m.formatted(.measurement(width: .abbreviated, usage: .road, numberFormatStyle: .number.precision(.fractionLength(0...1))))
+        return m.formatted(
+            Measurement<UnitLength>.FormatStyle(
+                width: .abbreviated,
+                locale: locale,
+                usage: .road,
+                numberFormatStyle: .number.precision(.fractionLength(0...1)).locale(locale)
+            )
+        )
     }
 }

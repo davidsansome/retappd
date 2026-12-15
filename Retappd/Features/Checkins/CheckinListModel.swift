@@ -213,9 +213,12 @@ final class CheckinListModel {
         if items.isEmpty { hasLoaded = false }
     }
 
-    static func timeline(of items: [Checkin], now: Date = .now) -> [TimelineEntry] {
+    static func timeline(of items: [Checkin], now: Date? = nil, calendar: Calendar? = nil) -> [TimelineEntry] {
+        let clock = AppClock.current
+        let now = now ?? clock.now
+        let calendar = calendar ?? clock.calendar
         var groups: [RelativeTime.Bucket: [Checkin]] = [:]
-        for c in items { groups[c.createdAt.map { RelativeTime.Bucket($0, now: now) } ?? .earlier, default: []].append(c) }
+        for c in items { groups[c.createdAt.map { RelativeTime.Bucket($0, now: now, calendar: calendar) } ?? .earlier, default: []].append(c) }
         var out: [TimelineEntry] = []
         out.reserveCapacity(items.count + groups.count)
         for bucket in RelativeTime.Bucket.allCases {

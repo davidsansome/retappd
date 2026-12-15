@@ -29,6 +29,11 @@ struct StatsView: View {
         _model = State(initialValue: StatsModel(username: username))
         self.initialRange = initialRange
     }
+
+    init(model: StatsModel, initialRange: StatsRange) {
+        _model = State(initialValue: model)
+        self.initialRange = initialRange
+    }
     #endif
 
     private var isTwoColumn: Bool { containerWidth >= .twoColumnThreshold }
@@ -96,7 +101,7 @@ struct StatsView: View {
         .refreshable { await model.refresh() }
         .sheet(isPresented: $picking) {
             StatsRangeSheet(start: model.period.start, end: model.period.end,
-                            earliest: model.firstCheckin ?? StatsPeriod.allTimeStart, latest: Date()) { s, e in
+                            earliest: model.firstCheckin ?? StatsPeriod.allTimeStart, latest: AppClock.current.now) { s, e in
                 selected = nil
                 model.setCustom(start: s, end: e)
             }
@@ -174,10 +179,11 @@ struct StatsView: View {
     }
 
     private func label(for b: StatsBucket) -> String {
+        let base = AppClock.current.formatStyle()
         switch model.period.granularity {
-        case .day: b.anchor.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
-        case .month: b.anchor.formatted(.dateTime.month(.wide).year())
-        case .year: b.anchor.formatted(.dateTime.year())
+        case .day: return b.anchor.formatted(base.weekday(.abbreviated).day().month(.abbreviated))
+        case .month: return b.anchor.formatted(base.month(.wide).year())
+        case .year: return b.anchor.formatted(base.year())
         }
     }
 
@@ -188,11 +194,11 @@ struct StatsView: View {
         let top = max(points.map(\.beers).max() ?? 0, 1)
         let step = max(1, Int((Double(top) / 4).rounded(.up)))
         let yTop = ((top + step - 1) / step) * step
-        let cal = Calendar.current
+        let cal = AppClock.current.calendar
         let buckets = model.period.buckets(calendar: cal)
         let unit: Calendar.Component = switch model.period.granularity { case .day: .day; case .month: .month; case .year: .year }
         // Bars fill their whole day, month or year, so the plot runs to the end of the last one.
-        let lo = buckets.first?.anchor ?? Date()
+        let lo = buckets.first?.anchor ?? AppClock.current.now
         let hi = buckets.last.flatMap { cal.date(byAdding: unit, value: 1, to: $0.anchor) } ?? lo.addingTimeInterval(86_400)
         let chosen = selectedPoint
         // Always leave a little headroom above the top gridline so toggling bar values on and off

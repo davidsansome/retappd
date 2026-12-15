@@ -102,7 +102,7 @@ struct ToCheckInSection: View {
     }
 
     private func when(_ item: PendingCheckin) -> String {
-        let time = item.savedAt.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+        let time = item.savedAt.formatted(AppClock.current.formatStyle().weekday(.abbreviated).hour().minute())
         if let v = item.venue { return "\(time) · \(v.name)" }
         return time
     }

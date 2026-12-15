@@ -9,6 +9,7 @@ struct RetappdApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        guard !AppClock.isRunningTests else { return }
         Task { await LocalIndex.shared.warmUp() }
         UntappdAPI.shared.onRequestOutcome = { outcome in
             Task { @MainActor in Connectivity.shared.record(outcome) }
@@ -19,7 +20,9 @@ struct RetappdApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if ScreenshotDemo.isEnabled {
+            if AppClock.isRunningTests {
+                Color.clear
+            } else if ScreenshotDemo.isEnabled {
                 ScreenshotDemoRoot(auth: auth, location: location)
             } else {
                 mainScene

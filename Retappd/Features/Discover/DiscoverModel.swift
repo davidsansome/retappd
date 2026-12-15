@@ -161,7 +161,7 @@ final class DiscoverModel {
         let hereIds = Set(here.map(\.id))
 
         // Friends checking in nearby, recently. Feed items are all friends; pub items may not be.
-        let cutoff = Date.now.addingTimeInterval(-Self.friendWindow)
+        let cutoff = AppClock.current.now.addingTimeInterval(-Self.friendWindow)
         var groups: [String: FriendActivity] = [:]
         var seenCheckins = Set<Int>()
         for c in feed + pub.filter({ $0.user?.isFriend == true }) {

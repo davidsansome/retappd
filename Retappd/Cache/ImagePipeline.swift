@@ -11,6 +11,15 @@ final class ImagePipeline: @unchecked Sendable {
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
     private let session: URLSession
 
+    #if DEBUG
+    /// Synchronous image override for snapshot tests; short-circuits memory, disk, and network.
+    private var _stubbedImageProvider: (@Sendable (URL) -> UIImage?)?
+    var stubbedImageProvider: (@Sendable (URL) -> UIImage?)? {
+        get { lock.withLock { _stubbedImageProvider } }
+        set { lock.withLock { _stubbedImageProvider = newValue } }
+    }
+    #endif
+
     init() {
         memory.totalCostLimit = 120 << 20
         dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -33,7 +42,12 @@ final class ImagePipeline: @unchecked Sendable {
 
     /// Synchronous memory lookup so cached images render on the first frame.
     func cached(_ url: URL, maxPixel: CGFloat = 800) -> UIImage? {
-        memory.object(forKey: cacheKey(url, maxPixel: maxPixel) as NSString)
+        #if DEBUG
+        if let stub = stubbedImageProvider {
+            return stub(url)
+        }
+        #endif
+        return memory.object(forKey: cacheKey(url, maxPixel: maxPixel) as NSString)
     }
 
     private func file(_ url: URL) -> URL {
@@ -41,6 +55,11 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     func image(_ url: URL, maxPixel: CGFloat = 800) async -> UIImage? {
+        #if DEBUG
+        if let stub = stubbedImageProvider {
+            return stub(url)
+        }
+        #endif
         if let m = cached(url, maxPixel: maxPixel) { return m }
         let key = cacheKey(url, maxPixel: maxPixel)
         let task: Task<UIImage?, Never> = lock.withLock {

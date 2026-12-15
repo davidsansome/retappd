@@ -556,8 +556,10 @@ struct CheckinDetailView: View {
                     .font(.body)
                     .textSelection(.enabled)
                 if let d = checkin.createdAt {
-                    Text(d.formatted(date: .abbreviated, time: .shortened)
-                         + (Date.now.timeIntervalSince(d) < 86_400 ? " · " + RelativeTime.string(d) : ""))
+                    let clock = AppClock.current
+                    let absolute = d.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: clock.locale, calendar: clock.calendar, timeZone: clock.timeZone))
+                    Text(absolute
+                         + (clock.now.timeIntervalSince(d) < 86_400 ? " · " + RelativeTime.string(d) : ""))
                         .font(.caption).foregroundStyle(Taproom.muted)
                 }
             }

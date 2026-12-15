@@ -156,8 +156,12 @@ struct StatsPeriod: Equatable {
 
     /// "NOV 12 – NOV 18" (with years unless both days are this year), "NOV 2025 – NOV 2026", "2013 – 2026", or just "2026" for a single year.
     /// Custom ranges always use day precision so users see the exact dates they picked.
-    func caption(today: Date = Date(), calendar cal: Calendar = .current) -> String {
-        var style = Date.FormatStyle(calendar: cal, timeZone: cal.timeZone)
+    func caption(today: Date? = nil, calendar cal: Calendar? = nil, locale: Locale? = nil) -> String {
+        let clock = AppClock.current
+        let today = today ?? clock.now
+        let cal = cal ?? clock.calendar
+        let locale = locale ?? clock.locale
+        var style = Date.FormatStyle(calendar: cal, timeZone: cal.timeZone).locale(locale)
         if range == .custom || granularity == .day {
             // Add the year when the days aren't both in this year.
             let year = cal.component(.year, from: today)
@@ -217,7 +221,7 @@ struct StatsSource {
     static func live(username: String) -> StatsSource {
         StatsSource(
             stats: { start, end, gmt in
-                let cal = Calendar.current
+                let cal = AppClock.current.calendar
                 let r = APIRequest.userStats(start: StatsPeriod.apiDate(start, calendar: cal),
                                              end: StatsPeriod.apiDate(end, calendar: cal), gmtOffset: gmt)
                 return try await UntappdAPI.shared.fetch(r, as: UserStatsResponse.self).stats
@@ -260,14 +264,14 @@ final class StatsModel {
     private var shownKey: String?
     private let source: StatsSource
     private let now: @Sendable () -> Date
-    private var calendar: Calendar { .current }
+    private var calendar: Calendar { AppClock.current.calendar }
     private let maxCheckinPages = 8
     private let concurrency = 6
 
-    init(source: StatsSource, now: @escaping @Sendable () -> Date = { Date() }) {
+    init(source: StatsSource, now: @escaping @Sendable () -> Date = { AppClock.current.now }) {
         self.source = source
         self.now = now
-        period = StatsPeriod.make(.week, today: now(), calendar: .current)
+        period = StatsPeriod.make(.week, today: now(), calendar: AppClock.current.calendar)
     }
 
     convenience init(username: String) { self.init(source: .live(username: username)) }

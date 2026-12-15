@@ -106,7 +106,7 @@ enum ScreenshotDemo {
         if screen == .discover {
             var pending = PendingCheckin(
                 username: demoUsername,
-                savedAt: Date().addingTimeInterval(-35 * 60),
+                savedAt: AppClock.current.now.addingTimeInterval(-35 * 60),
                 beer: offlineBeer,
                 venue: brassTaproom,
                 rating: 4.0,
@@ -281,7 +281,7 @@ final class ScreenshotDemoURLProtocol: URLProtocol {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = TimeZone(secondsFromGMT: 0)
         f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
-        return f.string(from: Date().addingTimeInterval(-secondsAgo))
+        return f.string(from: AppClock.current.now.addingTimeInterval(-secondsAgo))
     }
 
     private static func userJSON(id: Int, userName: String, first: String, last: String) -> [String: Any] {
@@ -348,7 +348,7 @@ final class ScreenshotDemoURLProtocol: URLProtocol {
         ]
     }
 
-    private static func serveAPI(for url: URL) -> Data {
+    static func serveAPI(for url: URL) -> Data {
         let path = url.path
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let query = Dictionary(uniqueKeysWithValues: (comps?.queryItems ?? []).compactMap { item in
@@ -635,7 +635,7 @@ final class ScreenshotDemoURLProtocol: URLProtocol {
 
     // MARK: - Demo Image Rendering
 
-    private static func serveImage(for url: URL) -> (Data, String) {
+    static func serveImage(for url: URL) -> (Data, String) {
         let parts = url.pathComponents.filter { $0 != "/" }
         guard parts.count >= 2 else { return (Data(), "image/png") }
 
