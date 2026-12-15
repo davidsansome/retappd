@@ -40,12 +40,24 @@ struct CheckinRow<MenuItems: View>: View {
                     .accessibilityLabel("Photo")
             }
 
+            let hasPurchasedRow = checkin.retailVenue != nil && toastPartner != .purchase
+            let hasFriendsRow = !checkin.taggedFriends.isEmpty && toastPartner != .friends
+
             // With nothing else to share a row with, the shop goes in the footer, beside Toast.
-            if let shop = checkin.retailVenue, toastPartner != .purchase {
+            if let shop = checkin.retailVenue, hasPurchasedRow {
                 purchasedAt(shop)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .overlay(alignment: .top) { if !hasPhoto { divider } }
+            }
+
+            // When toasts share the footer with Toast, tagged friends get their own row above it.
+            if hasFriendsRow {
+                withFriends
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .overlay(alignment: .top) { if !hasPhoto || hasPurchasedRow { divider } }
             }
 
             if hasFooter {
@@ -53,7 +65,7 @@ struct CheckinRow<MenuItems: View>: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .overlay(alignment: .top) {
-                        if !hasPhoto || (checkin.retailVenue != nil && toastPartner != .purchase) { divider }
+                        if !hasPhoto || hasPurchasedRow || hasFriendsRow { divider }
                     }
             }
 
@@ -238,43 +250,38 @@ struct CheckinRow<MenuItems: View>: View {
     }
 
     /// The Toast button shares its row with the toasts, else the friends, else the shop (see
-    /// `ToastPartner`). Friends go on their own row above the toasts.
+    /// `ToastPartner`). When toasts take this row, tagged friends get their own row above it.
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        HStack(alignment: .center, spacing: 10) {
             switch toastPartner {
             case .toasts:
-                if !checkin.taggedFriends.isEmpty { withFriends }
-                HStack(alignment: .center, spacing: 10) {
-                    ToastChips(checkin: checkin)
-                    Spacer(minLength: 0)
-                    actions
-                }
+                toastList
             case .friends:
-                HStack(alignment: .center, spacing: 10) {
-                    withFriends
-                    Spacer(minLength: 0)
-                    actions
-                }
+                withFriends
             case .purchase:
-                HStack(alignment: .center, spacing: 10) {
-                    if let shop = checkin.retailVenue { purchasedAt(shop) }
-                    Spacer(minLength: 0)
-                    actions
-                }
+                if let shop = checkin.retailVenue { purchasedAt(shop) }
             case .none:
-                HStack(alignment: .center, spacing: 10) {
-                    Spacer(minLength: 0)
-                    actions
-                }
+                EmptyView()
             }
+            Spacer(minLength: 0)
+            actions
         }
     }
 
     private var withFriends: some View {
-        Label("with " + checkin.taggedFriends.map(\.shortName).formatted(.list(type: .and)),
-              systemImage: "person.2.fill")
-            .font(.caption).foregroundStyle(Taproom.muted).lineLimit(2)
-            .labelStyle(TightLabel())
+        CheckinUserList(users: checkin.taggedFriends) {
+            Text("With:").foregroundStyle(Taproom.muted)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("With " + checkin.taggedFriends.map(\.displayName).formatted(.list(type: .and)))
+    }
+
+    private var toastList: some View {
+        CheckinUserList(users: checkin.toasters, extraCount: max(0, checkin.toastCount - checkin.toasters.count)) {
+            ToastPrefixIcon()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(checkin.toastCount) \(checkin.toastCount == 1 ? "toast" : "toasts")")
     }
 
     /// The comment count and the Toast button, at the right of the footer.
@@ -350,30 +357,43 @@ struct CheckinMenuItems: View {
     }
 }
 
-/// Every toaster's avatar, wrapping onto new lines; no names.
-struct ToastChips: View {
-    let checkin: Checkin
-    var size: CGFloat = 24
+/// A wrapping row of users (avatar + short name, no chip border) led by a prefix, used in a
+/// checkin card's footer for both tagged friends and toasts.
+struct CheckinUserList<Prefix: View>: View {
+    let users: [User]
+    var extraCount: Int = 0
+    @ViewBuilder var prefix: () -> Prefix
+    @ScaledMetric(relativeTo: .caption) private var avatarSize: CGFloat = 20
 
     var body: some View {
-        FlowLayout(spacing: 4) {
-            Image("toast").resizable().scaledToFit()
-                .frame(width: size * 0.8, height: size * 0.8).frame(height: size)
-                .foregroundStyle(Taproom.muted)
-            ForEach(checkin.toasters) { u in
-                Avatar(url: u.avatar, size: size)
-                    .accessibilityLabel(u.displayName)
+        FlowLayout(spacing: 8, verticalSpacing: 4) {
+            prefix()
+            ForEach(users) { u in
+                HStack(spacing: 4) {
+                    Avatar(url: u.avatar, size: avatarSize)
+                        .accessibilityHidden(true)
+                    Text(u.shortName)
+                        .foregroundStyle(Taproom.ink)
+                        .lineLimit(1)
+                }
             }
-            let hidden = checkin.toastCount - checkin.toasters.count
-            if hidden > 0 {
-                Text("+\(hidden)")
-                    .font(.caption2.weight(.semibold)).foregroundStyle(Taproom.muted)
-                    .frame(minWidth: size, minHeight: size)
-                    .background(Taproom.glassInside, in: Capsule())
+            if extraCount > 0 {
+                Text(users.isEmpty ? "\(extraCount)" : "+\(extraCount)")
+                    .foregroundStyle(Taproom.muted)
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(checkin.toastCount) toasts")
+        .font(.caption)
+    }
+}
+
+private struct ToastPrefixIcon: View {
+    @ScaledMetric(relativeTo: .caption) private var size: CGFloat = 18
+
+    var body: some View {
+        Image("toast").resizable().scaledToFit()
+            .frame(width: size, height: size)
+            .foregroundStyle(Taproom.muted)
+            .accessibilityHidden(true)
     }
 }
 
@@ -456,10 +476,13 @@ struct Avatar: View {
 /// Lays children out left to right, wrapping to new rows.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 4
+    var verticalSpacing: CGFloat? = nil
+
+    private var rowSpacing: CGFloat { verticalSpacing ?? spacing }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
-        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
+        let height = rows.map(\.height).reduce(0, +) + rowSpacing * CGFloat(max(rows.count - 1, 0))
         let width = rows.map(\.width).max() ?? 0
         return CGSize(width: proposal.width.map { min($0, width) } ?? width, height: height)
     }
@@ -474,7 +497,7 @@ struct FlowLayout: Layout {
                 subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: proposal)
                 x += size.width + spacing
             }
-            y += row.height + spacing
+            y += row.height + rowSpacing
         }
     }
 
