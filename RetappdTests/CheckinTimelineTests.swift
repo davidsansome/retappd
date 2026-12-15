@@ -360,4 +360,189 @@ final class CheckinTimelineTests: XCTestCase {
         XCTAssertEqual(received?.youToasted, true)
         XCTAssertEqual(received?.toastCount, 1)
     }
+
+    // MARK: - Cross-tab recent check-in sync & queued refresh
+
+    private func checkinJSON(id: Int, comment: String = "") -> String {
+        "{\"checkin_id\":\(id),\"checkin_comment\":\"\(comment)\",\"toasts\":{\"total_count\":0,\"auth_toast\":false,\"items\":[]}}"
+    }
+
+    private func checkin(id: Int, comment: String = "") throws -> Checkin {
+        let json = "{\"meta\":{\"code\":200},\"response\":{\"checkins\":{\"count\":1,\"items\":[\(checkinJSON(id: id, comment: comment))]}}}"
+        return try UntappdAPI.decode(CheckinPage.self, from: Data(json.utf8)).checkins[0]
+    }
+
+    @MainActor func testSyncRecentPinsNewerCheckinAcrossStaleRefreshesUntilServerCatchesUp() async throws {
+        var responses = [
+            try page(ids: [100, 99], nextMaxId: 99),   // initial load
+            try page(ids: [100, 99], nextMaxId: 99),   // stale refresh after checkin
+            try page(ids: [101, 100, 99], nextMaxId: 99), // server caught up
+        ]
+        let moreData = pageData(ids: [98], nextMaxId: nil)
+
+        let model = CheckinListModel(
+            source: .user("alice"),
+            fetchFirstPage: { _ in responses.removeFirst() },
+            fetchMoreData: { _ in moreData }
+        )
+
+        await model.refresh()
+        await model.loadMore()
+        XCTAssertEqual(model.items.map(\.id), [100, 99, 98])
+
+        // Activity feed learns about 101 (and also includes older 95); only 101 > 100 should pin.
+        model.syncRecent([try checkin(id: 101, comment: "fresh"), try checkin(id: 95)])
+        XCTAssertEqual(model.items.map(\.id), [101, 100, 99, 98])
+        XCTAssertEqual(model.items.first?.comment, "fresh")
+
+        // Pull-to-refresh on Me returns stale [100, 99]: 101 must stay pinned and 98 preserved.
+        await model.refresh()
+        XCTAssertEqual(model.items.map(\.id), [101, 100, 99, 98])
+        XCTAssertEqual(model.items.first?.comment, "fresh")
+
+        // Next pull-to-refresh returns [101, 100, 99]: server copy replaces pinned copy cleanly.
+        await model.refresh()
+        XCTAssertEqual(model.items.map(\.id), [101, 100, 99, 98])
+        XCTAssertNil(model.items.first?.comment)
+    }
+
+    @MainActor func testSyncRecentBeforeFirstLoadAppliesWhenFirstStalePageArrives() async throws {
+        let model = CheckinListModel(
+            source: .user("alice"),
+            fetchFirstPage: { _ in try self.page(ids: [100, 99], nextMaxId: 99) }
+        )
+
+        // Feed finishes before Me has ever loaded: don't show a partial list yet.
+        model.syncRecent([try checkin(id: 101), try checkin(id: 95)])
+        XCTAssertTrue(model.items.isEmpty)
+
+        // First Me load returns stale [100, 99]: 101 is merged on top, 95 is ignored.
+        await model.refresh()
+        XCTAssertEqual(model.items.map(\.id), [101, 100, 99])
+    }
+
+    @MainActor func testSyncRecentOnEmptyFirstEverProfileShowsCheckin() async throws {
+        let model = CheckinListModel(
+            source: .user("alice"),
+            fetchFirstPage: { _ in try self.page(ids: [], nextMaxId: nil) }
+        )
+
+        await model.refresh()
+        XCTAssertTrue(model.items.isEmpty)
+
+        model.syncRecent([try checkin(id: 101)])
+        XCTAssertEqual(model.items.map(\.id), [101])
+
+        // Stale empty refresh keeps 101 visible.
+        await model.refresh()
+        XCTAssertEqual(model.items.map(\.id), [101])
+    }
+
+    @MainActor func testSyncRecentUpdatesPinnedCheckinAndPreservesEditsAcrossStaleRefresh() async throws {
+        var responses = [
+            try page(ids: [100], nextMaxId: nil),
+            try page(ids: [100], nextMaxId: nil),
+        ]
+        let model = CheckinListModel(
+            source: .user("alice"),
+            fetchFirstPage: { _ in responses.removeFirst() }
+        )
+
+        await model.refresh()
+        model.syncRecent([try checkin(id: 101, comment: "step1")])
+        XCTAssertEqual(model.items.first?.comment, "step1")
+
+        // Updated copy from feed (e.g. after photo upload) updates the pinned entry.
+        model.syncRecent([try checkin(id: 101, comment: "with-photo")])
+        XCTAssertEqual(model.items.first?.comment, "with-photo")
+
+        // Local edit via replace() also updates the pinned entry so a stale refresh or stale sync keeps it.
+        var edited = try checkin(id: 101, comment: "edited")
+        edited.rating = 4.5
+        model.replace(edited)
+        model.syncRecent([try checkin(id: 101, comment: "with-photo")])
+        await model.refresh()
+        XCTAssertEqual(model.items.map(\.id), [101, 100])
+        XCTAssertEqual(model.items.first?.comment, "edited")
+        XCTAssertEqual(model.items.first?.rating, 4.5)
+    }
+
+    @MainActor func testToastOnPinnedCheckinSurvivesStaleRefresh() async throws {
+        var responses = [
+            try page(ids: [100], nextMaxId: nil),
+            try page(ids: [100], nextMaxId: nil),
+        ]
+        let model = CheckinListModel(
+            source: .user("alice"),
+            fetchFirstPage: { _ in responses.removeFirst() },
+            sendToastToggle: { _ in }
+        )
+
+        await model.refresh()
+        model.syncRecent([try checkin(id: 101)])
+        await model.toggleToast(model.items[0])
+        XCTAssertTrue(model.items[0].youToasted)
+        XCTAssertEqual(model.items[0].toastCount, 1)
+
+        await model.refresh()
+        XCTAssertEqual(model.items.map(\.id), [101, 100])
+        XCTAssertTrue(model.items[0].youToasted)
+        XCTAssertEqual(model.items[0].toastCount, 1)
+    }
+
+    @MainActor func testRemovePreventsDeletedCheckinFromReturningViaSyncOrStaleRefresh() async throws {
+        var responses = [
+            try page(ids: [100, 99], nextMaxId: nil),
+            try page(ids: [100, 99], nextMaxId: nil),
+        ]
+        let model = CheckinListModel(
+            source: .user("alice"),
+            fetchFirstPage: { _ in responses.removeFirst() }
+        )
+
+        await model.refresh()
+        model.syncRecent([try checkin(id: 101)])
+        XCTAssertEqual(model.items.map(\.id), [101, 100, 99])
+
+        model.remove(id: 101)
+        model.remove(id: 100)
+        XCTAssertEqual(model.items.map(\.id), [99])
+
+        // Racing sync and stale server refresh must not re-add deleted checkins.
+        model.syncRecent([try checkin(id: 101), try checkin(id: 100)])
+        await model.refresh()
+        XCTAssertEqual(model.items.map(\.id), [99])
+    }
+
+    @MainActor func testRefreshQueueIfBusyRunsOneFollowUpFetch() async throws {
+        let gate = Gate()
+        var fetchCount = 0
+        let responses = [
+            try page(ids: [100], nextMaxId: nil),
+            try page(ids: [101, 100], nextMaxId: nil),
+        ]
+
+        let model = CheckinListModel(
+            source: .friends,
+            fetchFirstPage: { _ in
+                let i = fetchCount
+                fetchCount += 1
+                if i == 0 { try await gate.wait() }
+                return responses[i]
+            }
+        )
+
+        let first = Task { await model.refresh(queueIfBusy: true) }
+        await gate.untilWaiting()
+
+        // Second refresh arrives while first is still in flight (e.g. photo completion).
+        await model.refresh(queueIfBusy: true)
+        XCTAssertEqual(fetchCount, 1)
+
+        gate.release()
+        await first.value
+
+        XCTAssertEqual(fetchCount, 2)
+        XCTAssertEqual(model.items.map(\.id), [101, 100])
+    }
 }

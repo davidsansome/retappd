@@ -74,6 +74,21 @@ final class CheckinListModel {
     private var isStale = false
     private var generation = 0
     private var toastingIDs: Set<Int> = []
+    /// Checkins learned from a fresher feed (e.g. Activity -> Me) while this endpoint is still
+    /// catching up on Untappd's servers. Preserved across stale refreshes until the server returns
+    /// an id at or above them.
+    private var syncedRecent: [Int: Checkin] = [:]
+    /// Highest checkin id returned directly by this model's own server endpoint.
+    private var serverNewestId: Int?
+    /// Checkin ids deleted in this session, so a stale server response or racing sync can't
+    /// re-introduce them.
+    private var deletedIDs: Set<Int> = []
+    /// Checkin ids edited locally via `replace(_:)`, so a stale sync from another feed can't
+    /// overwrite the local edit before this endpoint catches up.
+    private var editedIDs: Set<Int> = []
+    /// Set when a caller explicitly requests a follow-up refresh while one is already in flight
+    /// (e.g. photo upload finishing right after Step 1 posted `.didCheckIn`).
+    private var pendingRefresh = false
 
     typealias FirstPageFetch = @MainActor (_ onCached: (CheckinPage) -> Void) async throws -> CheckinPage
     typealias MorePageFetch = @MainActor (APIRequest) async throws -> Data
@@ -128,34 +143,41 @@ final class CheckinListModel {
         scrollToTopRequests += 1
     }
 
-    func refresh() async {
-        guard !isRefreshing else { return }
-        if errorIsOffline {
-            error = nil
-            errorIsOffline = false
+    func refresh(queueIfBusy: Bool = false) async {
+        if isRefreshing {
+            if queueIfBusy { pendingRefresh = true }
+            return
         }
-        generation += 1
         isRefreshing = true
         defer { isRefreshing = false }
-        do {
-            let page = try await fetchFirstPage { cached in
-                if items.isEmpty { apply(cached, replacing: true) }
+        repeat {
+            pendingRefresh = false
+            if errorIsOffline {
+                error = nil
+                errorIsOffline = false
             }
-            merge(fresh: page)
-            lastRefreshSucceeded = true
-            error = nil
-            errorIsOffline = false
-            moreError = nil
-            moreErrorIsOffline = false
-        } catch {
-            if error.isCancellation {
-                retryIfEmpty()
-            } else {
-                lastRefreshSucceeded = false
-                self.error = error.localizedDescription
-                self.errorIsOffline = error.isOfflineError
+            generation += 1
+            do {
+                let page = try await fetchFirstPage { cached in
+                    if items.isEmpty { apply(cached, replacing: true) }
+                }
+                lastRefreshSucceeded = true
+                merge(fresh: page)
+                error = nil
+                errorIsOffline = false
+                moreError = nil
+                moreErrorIsOffline = false
+            } catch {
+                if error.isCancellation {
+                    retryIfEmpty()
+                    pendingRefresh = false
+                } else {
+                    lastRefreshSucceeded = false
+                    self.error = error.localizedDescription
+                    self.errorIsOffline = error.isOfflineError
+                }
             }
-        }
+        } while pendingRefresh && !Task.isCancelled
     }
 
     func dismissError() {
@@ -248,15 +270,21 @@ final class CheckinListModel {
         let oldCount = items[i].toastCount
         let oldToasters = items[i].toasters
         items[i].applyToastToggle(me: me)
+        if syncedRecent[c.id] != nil { syncedRecent[c.id] = items[i] }
         do {
             try await sendToastToggle(c.id)
             await ResponseCache.shared.remove(APIRequest.checkinView(c.id).cacheKey)
             if let j = items.firstIndex(where: { $0.id == c.id }) {
+                if syncedRecent[c.id] != nil {
+                    editedIDs.insert(c.id)
+                    syncedRecent[c.id] = items[j]
+                }
                 NotificationCenter.default.post(name: .checkinEdited, object: items[j])
             }
         } catch {
             if let j = items.firstIndex(where: { $0.id == c.id }) {
                 items[j].revertToast(toasted: wasToasted, count: oldCount, toasters: oldToasters)
+                if syncedRecent[c.id] != nil { syncedRecent[c.id] = items[j] }
             }
             if !error.isCancellation {
                 self.actionError = ActionError(
@@ -288,37 +316,105 @@ final class CheckinListModel {
     }
 
     /// Drops a checkin that was deleted elsewhere.
-    func remove(id: Int) { items.removeAll { $0.id == id } }
+    func remove(id: Int) {
+        deletedIDs.insert(id)
+        editedIDs.remove(id)
+        syncedRecent.removeValue(forKey: id)
+        items.removeAll { $0.id == id }
+    }
 
     /// Drops checkins from a user who was blocked or muted.
-    func removeCheckins(byUserID userID: Int) { items.removeAll { $0.user?.id == userID } }
+    func removeCheckins(byUserID userID: Int) {
+        syncedRecent = syncedRecent.filter { $0.value.user?.id != userID }
+        items.removeAll { $0.user?.id == userID }
+    }
 
     /// Swaps in a checkin that was edited elsewhere.
     func replace(_ c: Checkin) {
+        if syncedRecent[c.id] != nil {
+            editedIDs.insert(c.id)
+            syncedRecent[c.id] = c
+        }
         if let i = items.firstIndex(where: { $0.id == c.id }) { items[i] = c }
     }
 
+    /// Merges newer checkins learned from another fresher feed (e.g. Activity -> Me) so this list
+    /// doesn't wait on Untappd's backend lag. Kept across stale refreshes until this endpoint's
+    /// own responses catch up.
+    func syncRecent(_ candidates: [Checkin]) {
+        let cutoff = serverNewestId ?? items.first(where: { syncedRecent[$0.id] == nil })?.id
+        var changed: [Checkin] = []
+        for c in candidates where !deletedIDs.contains(c.id) && !editedIDs.contains(c.id) {
+            if let cutoff, c.id <= cutoff {
+                // Server already returned this id (or newer); only update if we're still pinning it
+                // (e.g. a newly attached photo arrived on Activity).
+                if syncedRecent[c.id] != nil && syncedRecent[c.id] != c {
+                    syncedRecent[c.id] = c
+                    if let i = items.firstIndex(where: { $0.id == c.id }) { items[i] = c }
+                }
+                continue
+            }
+            if syncedRecent[c.id] != c {
+                syncedRecent[c.id] = c
+                changed.append(c)
+            }
+        }
+        guard !changed.isEmpty else { return }
+        // If this list hasn't loaded its own first page yet (empty and no server response yet),
+        // hold them in `syncedRecent` until the first page arrives so we don't show a partial
+        // subset from the friend feed or prevent `onCached` from populating older rows.
+        guard !items.isEmpty || lastRefreshSucceeded else { return }
+        applySyncedRecentToItems()
+        ingest(changed)
+    }
+
+    private func applySyncedRecentToItems() {
+        guard !syncedRecent.isEmpty else { return }
+        let syncedIDs = Set(syncedRecent.keys)
+        let base = items.filter { !syncedIDs.contains($0.id) }
+        let pinned = syncedRecent.values.sorted { $0.id > $1.id }
+        items = pinned + base
+    }
+
     private func apply(_ page: CheckinPage, replacing: Bool) {
-        items = page.checkins
+        let newest = page.checkins.first?.id
+        let pinned = syncedRecent.values
+            .filter { checkin in newest.map { checkin.id > $0 } ?? true }
+            .sorted { $0.id > $1.id }
+        let pinnedIDs = Set(pinned.map(\.id))
+        let serverCheckins = page.checkins.filter { !pinnedIDs.contains($0.id) && !deletedIDs.contains($0.id) }
+        items = pinned + serverCheckins
         nextMaxId = page.nextMaxId
         reachedEnd = page.checkins.isEmpty
         ratingScore = page.ratingScore
         ratingCount = page.ratingCount
-        ingest(page.checkins)
+        ingest(serverCheckins)
     }
 
     /// Puts a fresh first page on top, keeping already-loaded older items if the two overlap.
     private func merge(fresh page: CheckinPage) {
         ratingScore = page.ratingScore
         ratingCount = page.ratingCount
-        guard let oldestFresh = page.checkins.last?.id, let newestOld = items.first?.id, newestOld >= oldestFresh else {
+        if let newest = page.checkins.first?.id {
+            let highest = max(serverNewestId ?? newest, newest)
+            serverNewestId = highest
+            syncedRecent = syncedRecent.filter { $0.key > highest }
+            editedIDs = editedIDs.filter { $0 > highest }
+        }
+        let pinned = syncedRecent.values.sorted { $0.id > $1.id }
+        let pinnedIDs = Set(pinned.map(\.id))
+        let serverCheckins = page.checkins.filter { !pinnedIDs.contains($0.id) && !deletedIDs.contains($0.id) }
+
+        guard let oldestFresh = serverCheckins.last?.id,
+              let newestOld = items.first(where: { !pinnedIDs.contains($0.id) })?.id,
+              newestOld >= oldestFresh else {
             apply(page, replacing: true)
             return
         }
-        let older = items.filter { $0.id < oldestFresh }
-        items = page.checkins + older
+        let older = items.filter { !pinnedIDs.contains($0.id) && $0.id < oldestFresh }
+        items = pinned + serverCheckins + older
         if older.isEmpty { nextMaxId = page.nextMaxId; reachedEnd = page.checkins.isEmpty }
-        ingest(page.checkins)
+        ingest(serverCheckins)
     }
 
     private func ingest(_ checkins: [Checkin]) {

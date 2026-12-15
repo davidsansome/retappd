@@ -230,13 +230,18 @@ struct RootTabs: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .didCheckIn)) { _ in
             Task {
-                async let f: Void = feed.refresh()
-                async let p: Void = profile.refresh()
+                async let f: Void = feed.refresh(queueIfBusy: true)
+                async let p: Void = profile.refresh(queueIfBusy: true)
                 async let v: Void = CheckInOptions.shared.loadRecentVenues(username: username)
                 async let r: Void = CheckInOptions.shared.reloadRecentlyTagged()
                 _ = await (f, p, v, r)
             }
         }
+        // Activity (`/v4/checkin/recent`) often shows a new checkin before Me
+        // (`/v4/user/checkins/{username}`) catches up on Untappd's backend; mirror the signed-in
+        // user's newer checkins from Activity into Me right away.
+        .onChange(of: feed.items) { _, _ in syncProfileFromFeed() }
+        .onChange(of: feed.lastRefreshSucceeded) { _, _ in syncProfileFromFeed() }
         .onReceive(NotificationCenter.default.publisher(for: .checkinDeleted)) { n in
             guard let id = n.object as? Int else { return }
             feed.remove(id: id)
@@ -387,6 +392,11 @@ extension RootTabs {
         case .profile: profile.scrollToTop()
         case .discover: break
         }
+    }
+
+    private func syncProfileFromFeed() {
+        guard feed.lastRefreshSucceeded else { return }
+        profile.syncRecent(feed.items.filter { $0.isBy(username: username) })
     }
 
     /// Loads the signed-in user's profile (cache-first) for showing their own avatar in toasts.

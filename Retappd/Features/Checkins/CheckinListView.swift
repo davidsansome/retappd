@@ -11,6 +11,9 @@ struct CheckinList<Header: View>: View {
     var emptyText = "No checkins yet."
     /// When set, shows this title in the inline navigation bar once scrolled past the header.
     var scrollTitle: String? = nil
+    /// Custom pull-to-refresh action when the caller also reloads sibling state (e.g. profile stats).
+    /// Defaults to `model.refresh()`.
+    var onRefresh: (() async -> Void)? = nil
     @ViewBuilder var header: () -> Header
     @State private var checkInBeer: BeerLite?
     @State private var editing: Checkin?
@@ -76,7 +79,13 @@ struct CheckinList<Header: View>: View {
         .modifier(OptionalScrollTitle(title: scrollTitle))
         .foregroundStyle(Taproom.ink)
         .background(Taproom.background)
-        .refreshable { await model.refresh() }
+        .refreshable {
+            if let onRefresh {
+                await onRefresh()
+            } else {
+                await model.refresh()
+            }
+        }
         .task { await model.loadIfNeeded() }
         .onAppear { isVisible = true }
         .onDisappear { isVisible = false }
@@ -184,10 +193,10 @@ struct CheckinList<Header: View>: View {
 extension CheckinList where Header == EmptyView {
     init(model: CheckinListModel, showUser: Bool = true, showActions: Bool = false,
          registersDestinations: Bool = true, emptyText: String = "No checkins yet.",
-         scrollTitle: String? = nil) {
+         scrollTitle: String? = nil, onRefresh: (() async -> Void)? = nil) {
         self.init(model: model, showUser: showUser, showActions: showActions,
                   registersDestinations: registersDestinations, emptyText: emptyText,
-                  scrollTitle: scrollTitle) { EmptyView() }
+                  scrollTitle: scrollTitle, onRefresh: onRefresh) { EmptyView() }
     }
 }
 

@@ -31,7 +31,19 @@ struct ProfileView: View {
     }
 
     var body: some View {
-        CheckinList(model: model, showUser: false, registersDestinations: isAccountTab, emptyText: emptyText) {
+        CheckinList(
+            model: model,
+            showUser: false,
+            registersDestinations: isAccountTab,
+            emptyText: emptyText,
+            onRefresh: {
+                async let a: () = model.refresh()
+                async let b: () = loadInfo()
+                async let c: () = isAccountTab ? HadBeers.shared.refresh(force: true) : ()
+                async let d: () = isAccountTab ? CheckInOptions.shared.loadRequests() : ()
+                _ = await (a, b, c, d)
+            }
+        ) {
             header
         }
         .toolbar(isAccountTab ? .hidden : .automatic, for: .navigationBar)
@@ -109,12 +121,13 @@ struct ProfileView: View {
                 await loadInfo()
             }
         }
-        .refreshable {
-            async let a: () = model.refresh()
-            async let b: () = loadInfo()
-            async let c: () = isAccountTab ? HadBeers.shared.refresh(force: true) : ()
-            async let d: () = isAccountTab ? CheckInOptions.shared.loadRequests() : ()
-            _ = await (a, b, c, d)
+        .onReceive(NotificationCenter.default.publisher(for: .didCheckIn)) { _ in
+            guard isAccountTab else { return }
+            Task { await loadInfo() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .checkinDeleted)) { _ in
+            guard isAccountTab else { return }
+            Task { await loadInfo() }
         }
     }
 
