@@ -71,20 +71,88 @@ final class DecodingTests: XCTestCase {
         XCTAssertFalse(c[2].retailVenueKnown)
     }
 
-    /// Untappd removes a checkin's shop when an edit leaves `purchase_foursquare_id` out.
-    func testEditCheckinAlwaysSendsShop() throws {
+    /// Untappd clears any edit field sent empty (`foursquare_id`, `container_id`, `checkin_tags`,
+    /// `flavor_profiles`, `purchase_foursquare_id`, `shout`), so `editCheckin` always sends all of
+    /// them with the desired values.
+    func testEditCheckinAlwaysSendsAllEditableFields() throws {
         let json = """
         {"meta":{"code":200},"response":{"checkins":{"count":1,"items":[{"checkin_id": 7, "venue": []}]}}}
         """
         let c = try XCTUnwrap(UntappdAPI.decode(CheckinPage.self, from: Data(json.utf8)).checkins.first)
-        let keep = APIRequest.editCheckin(c, rating: 3, shout: "", containerId: nil, purchaseFoursquareId: "abc")
+        let keep = APIRequest.editCheckin(
+            c,
+            rating: 4.25,
+            shout: "Great beer",
+            containerId: 2,
+            venueFoursquareId: "venue-fsq",
+            venueLat: -33.86,
+            venueLng: 151.20,
+            taggedUserIds: [11, 22],
+            flavorIds: [1, 3],
+            purchaseFoursquareId: "abc"
+        )
+        XCTAssertEqual(keep.form?["rating"], "4.25")
+        XCTAssertEqual(keep.form?["shout"], "Great beer")
+        XCTAssertEqual(keep.form?["container_id"], "2")
+        XCTAssertEqual(keep.form?["foursquare_id"], "venue-fsq")
+        XCTAssertEqual(keep.form?["geolat"], "-33.860000")
+        XCTAssertEqual(keep.form?["geolng"], "151.200000")
+        XCTAssertEqual(keep.form?["checkin_tags"], "11,22")
+        XCTAssertEqual(keep.form?["flavor_profiles"], "1,3")
         XCTAssertEqual(keep.form?["purchase_foursquare_id"], "abc")
-        let clear = APIRequest.editCheckin(c, rating: 3, shout: "", containerId: nil, purchaseFoursquareId: nil)
+
+        let clear = APIRequest.editCheckin(
+            c,
+            rating: 0,
+            shout: "",
+            containerId: nil,
+            venueFoursquareId: nil,
+            venueLat: -33.86,
+            venueLng: 151.20,
+            taggedUserIds: [],
+            flavorIds: [],
+            purchaseFoursquareId: nil
+        )
+        XCTAssertEqual(clear.form?["rating"], "0")
+        XCTAssertEqual(clear.form?["shout"], "")
+        XCTAssertEqual(clear.form?["container_id"], "")
+        XCTAssertEqual(clear.form?["foursquare_id"], "")
+        XCTAssertNil(clear.form?["geolat"])
+        XCTAssertNil(clear.form?["geolng"])
+        XCTAssertEqual(clear.form?["checkin_tags"], "")
+        XCTAssertEqual(clear.form?["flavor_profiles"], "")
         XCTAssertEqual(clear.form?["purchase_foursquare_id"], "")
+
         let add = APIRequest.checkin(beer: 1, foursquareId: nil, lat: nil, lng: nil, rating: 0, shout: "",
                                      purchaseFoursquareId: "abc")
         XCTAssertEqual(add.form?["purchase_foursquare_id"], "abc")
         XCTAssertNil(add.form?["foursquare_id"])
+    }
+
+    func testCheckinDecodesFlavorTagsServingIdAndPresenceFlags() throws {
+        let json = """
+        {"meta":{"code":200},"response":{"checkins":{"count":2,"items":[
+          {"checkin_id": 10, "venue": [],
+           "serving_types": {"container_id": 3, "container_name": "Draft"},
+           "flavor_profile": {"count": 2, "items": [{"tag_id": 1, "tag_name": "Malty"}, {"tag_id": 2, "tag_name": "Biscuity"}]},
+           "friend_tags": {"count": 1, "items": [{"user": {"uid": 55, "user_name": "bob", "first_name": "Bob"}}]}},
+          {"checkin_id": 11, "venue": []}
+        ]}}}
+        """
+        let c = try UntappdAPI.decode(CheckinPage.self, from: Data(json.utf8)).checkins
+        XCTAssertEqual(c.count, 2)
+        XCTAssertEqual(c[0].servingType, "Draft")
+        XCTAssertEqual(c[0].servingTypeId, 3)
+        XCTAssertEqual(c[0].flavorTags, [FlavorTag(id: 1, name: "Malty"), FlavorTag(id: 2, name: "Biscuity")])
+        XCTAssertEqual(c[0].flavors, ["Malty", "Biscuity"])
+        XCTAssertTrue(c[0].flavorProfileKnown)
+        XCTAssertTrue(c[0].friendTagsKnown)
+        XCTAssertEqual(c[0].taggedFriends.map(\.id), [55])
+
+        XCTAssertNil(c[1].servingTypeId)
+        XCTAssertTrue(c[1].flavorTags.isEmpty)
+        XCTAssertFalse(c[1].flavorProfileKnown)
+        XCTAssertFalse(c[1].friendTagsKnown)
     }
 
     func testVenueAroundAndRoundTrip() throws {

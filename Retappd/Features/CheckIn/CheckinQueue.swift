@@ -25,14 +25,65 @@ struct EditCheckinDraft: Codable, Equatable {
     var venueFoursquareId: String?
     var venueLat: Double?
     var venueLng: Double?
+    var venue: Venue?
     var rating: Double
     var shout: String
     var containerId: Int?
     var servingTypeName: String?
+    var taggedUserIds: [Int]
+    var flavorIds: [Int]
     var purchaseFoursquareId: String?
     var shop: Venue?
-    var originalComment: String?
-    var originalServingType: String?
+
+    init(
+        checkinId: Int,
+        beerBid: Int?,
+        venueFoursquareId: String?,
+        venueLat: Double?,
+        venueLng: Double?,
+        venue: Venue? = nil,
+        rating: Double,
+        shout: String,
+        containerId: Int?,
+        servingTypeName: String?,
+        taggedUserIds: [Int] = [],
+        flavorIds: [Int] = [],
+        purchaseFoursquareId: String?,
+        shop: Venue?
+    ) {
+        self.checkinId = checkinId
+        self.beerBid = beerBid
+        self.venueFoursquareId = venueFoursquareId
+        self.venueLat = venueLat
+        self.venueLng = venueLng
+        self.venue = venue
+        self.rating = rating
+        self.shout = shout
+        self.containerId = containerId
+        self.servingTypeName = servingTypeName
+        self.taggedUserIds = taggedUserIds
+        self.flavorIds = flavorIds
+        self.purchaseFoursquareId = purchaseFoursquareId
+        self.shop = shop
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        checkinId = try c.decode(Int.self, forKey: .checkinId)
+        beerBid = try c.decodeIfPresent(Int.self, forKey: .beerBid)
+        venueFoursquareId = try c.decodeIfPresent(String.self, forKey: .venueFoursquareId)
+        venueLat = try c.decodeIfPresent(Double.self, forKey: .venueLat)
+        venueLng = try c.decodeIfPresent(Double.self, forKey: .venueLng)
+        venue = try c.decodeIfPresent(Venue.self, forKey: .venue)
+        rating = try c.decode(Double.self, forKey: .rating)
+        shout = try c.decode(String.self, forKey: .shout)
+        containerId = try c.decodeIfPresent(Int.self, forKey: .containerId)
+        servingTypeName = try c.decodeIfPresent(String.self, forKey: .servingTypeName)
+        taggedUserIds = try c.decodeIfPresent([Int].self, forKey: .taggedUserIds) ?? []
+        flavorIds = try c.decodeIfPresent([Int].self, forKey: .flavorIds) ?? []
+        purchaseFoursquareId = try c.decodeIfPresent(String.self, forKey: .purchaseFoursquareId)
+        shop = try c.decodeIfPresent(Venue.self, forKey: .shop)
+    }
 }
 
 struct QueuedCheckin: Codable, Identifiable, Equatable {
@@ -265,6 +316,8 @@ extension APIRequest {
             rating: draft.rating,
             shout: draft.shout,
             containerId: draft.containerId,
+            taggedUserIds: draft.taggedUserIds,
+            flavorIds: draft.flavorIds,
             purchaseFoursquareId: draft.purchaseFoursquareId,
             isPhoto: isPhoto
         )
@@ -304,9 +357,15 @@ final class CheckinQueue: CheckinBackgroundTransportDelegate {
     @ObservationIgnored private var backgroundEventsFinished = false
     @ObservationIgnored private var pendingBackgroundWorkCount = 0
     @ObservationIgnored private var toastClearTask: Task<Void, Never>?
-    /// Original `Checkin` objects kept in memory for in-session edits so `.checkinEdited` can
-    /// update feeds and detail views in place without losing unedited fields.
-    @ObservationIgnored private var editingCheckins: [UUID: Checkin] = [:]
+    private struct EditingContext {
+        var original: Checkin
+        var taggedFriends: [User]
+        var flavorTags: [FlavorTag]
+    }
+
+    /// Original `Checkin` objects and rich edited values kept in memory for in-session edits so
+    /// `.checkinEdited` can update feeds and detail views in place without losing unedited fields.
+    @ObservationIgnored private var editingCheckins: [UUID: EditingContext] = [:]
     /// Tracks jobs that have already refreshed an expired S3 presigned URL once to prevent loops.
     @ObservationIgnored private var refreshedUploadURLJobIDs: Set<UUID> = []
     /// Tracks job IDs that have already received a delegate completion in this process so
@@ -502,6 +561,9 @@ final class CheckinQueue: CheckinBackgroundTransportDelegate {
         rating: Double,
         shout: String,
         serving: ServingType?,
+        venue: Venue? = nil,
+        taggedFriends: [User] = [],
+        flavors: [FlavorTag] = [],
         shop: Venue?,
         username: String,
         photo: UIImage?
@@ -510,17 +572,18 @@ final class CheckinQueue: CheckinBackgroundTransportDelegate {
         let draft = EditCheckinDraft(
             checkinId: original.id,
             beerBid: original.beerLite?.bid,
-            venueFoursquareId: original.venue?.foursquareId,
-            venueLat: original.venue?.lat,
-            venueLng: original.venue?.lng,
+            venueFoursquareId: venue?.foursquareId,
+            venueLat: venue?.lat,
+            venueLng: venue?.lng,
+            venue: venue,
             rating: rating,
             shout: trimmed,
             containerId: serving?.id,
             servingTypeName: serving?.name,
+            taggedUserIds: taggedFriends.map(\.id),
+            flavorIds: flavors.map(\.id),
             purchaseFoursquareId: shop?.foursquareId,
-            shop: shop,
-            originalComment: original.comment,
-            originalServingType: original.servingType
+            shop: shop
         )
         let job = QueuedCheckin(
             id: UUID(),
@@ -533,7 +596,11 @@ final class CheckinQueue: CheckinBackgroundTransportDelegate {
             kind: .edit(draft),
             phase: .preparing
         )
-        editingCheckins[job.id] = original
+        editingCheckins[job.id] = EditingContext(
+            original: original,
+            taggedFriends: taggedFriends,
+            flavorTags: flavors
+        )
         jobs.append(job)
         persistJobs()
         Task { await prepareAndStartStep1(jobID: job.id, photo: photo) }
@@ -708,14 +775,15 @@ final class CheckinQueue: CheckinBackgroundTransportDelegate {
                 venueFoursquareId: draft.foursquareId,
                 venueLat: draft.lat,
                 venueLng: draft.lng,
+                venue: draft.venue,
                 rating: draft.rating,
                 shout: draft.shout,
                 containerId: draft.containerId,
                 servingTypeName: nil,
+                taggedUserIds: draft.taggedUserIds,
+                flavorIds: draft.flavorIds,
                 purchaseFoursquareId: draft.purchaseFoursquareId,
-                shop: nil,
-                originalComment: nil,
-                originalServingType: nil
+                shop: nil
             )
         }
 
@@ -996,11 +1064,20 @@ final class CheckinQueue: CheckinBackgroundTransportDelegate {
             }
             showToast("Checked in \(job.beerName)")
         case .edit(let draft):
-            if var updated = editingCheckins.removeValue(forKey: job.id) {
+            Task { await ResponseCache.shared.remove(APIRequest.checkinView(draft.checkinId).cacheKey) }
+            if let context = editingCheckins.removeValue(forKey: job.id) {
+                var updated = context.original
                 let oldRating = updated.rating
                 updated.rating = draft.rating > 0 ? draft.rating : nil
-                updated.comment = draft.shout.isEmpty ? draft.originalComment : draft.shout
-                updated.servingType = draft.servingTypeName ?? draft.originalServingType
+                updated.comment = draft.shout.isEmpty ? nil : draft.shout
+                updated.servingType = draft.servingTypeName
+                updated.servingTypeId = draft.containerId
+                updated.venue = draft.venue
+                updated.taggedFriends = context.taggedFriends
+                updated.friendTagsKnown = true
+                updated.flavorTags = context.flavorTags
+                updated.flavors = context.flavorTags.map(\.name)
+                updated.flavorProfileKnown = true
                 updated.retailVenue = draft.shop
                 updated.retailVenueKnown = true
                 if job.hasPhoto, let d = photoDestinationURL {

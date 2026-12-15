@@ -44,9 +44,15 @@ struct CheckInSheet: View {
     /// A shop shown as a chip although it isn't a recent one: the edited checkin's, or one picked.
     @State private var extraShop: Venue?
     @State private var showingShopPicker = false
-    /// Whether `shop` holds the edited checkin's real shop yet. Saving an edit without sending the
-    /// shop back removes it, so it's looked up first if the checkin came without one.
-    @State private var shopLoaded = true
+    /// Whether edit mode has loaded all of the checkin's existing fields (venue, shop, tagged
+    /// friends and flavours with their IDs). Saving an edit with empty fields clears them on
+    /// Untappd, so incomplete checkins from feeds are looked up via `checkin/view` first.
+    @State private var detailsLoaded = true
+    @State private var userTouchedVenue = false
+    @State private var userTouchedShop = false
+    @State private var userTouchedFriends = false
+    @State private var userTouchedFlavors = false
+    @State private var userTouchedServing = false
     @State private var busy = false
     @State private var submitted = false
     @State private var error: String?
@@ -64,19 +70,33 @@ struct CheckInSheet: View {
         _extraVenue = State(initialValue: v)
     }
 
-    /// Edits the rating, comment, serving type and photo of one of the user's checkins.
+    /// Edits all fields of one of the user's checkins: rating, comment, serving style, tagged
+    /// friends, venue, flavours, shop and photo.
     init(editing checkin: Checkin) {
         beer = checkin.beerLite
         editing = checkin
         pending = nil
         onComplete = nil
-        _venue = State(initialValue: nil)
+        _venue = State(initialValue: checkin.venue)
+        _extraVenue = State(initialValue: checkin.venue)
         _rating = State(initialValue: checkin.rating ?? 0)
         _shout = State(initialValue: checkin.comment ?? "")
+        _tagged = State(initialValue: checkin.taggedFriends)
+        _flavors = State(initialValue: checkin.flavorTags)
         _shop = State(initialValue: checkin.retailVenue)
         _extraShop = State(initialValue: checkin.retailVenue)
-        // A shop without a Foursquare id couldn't be sent back, so look it up properly.
-        _shopLoaded = State(initialValue: checkin.retailVenueKnown && checkin.retailVenue.map { $0.foursquareId != nil } ?? true)
+        if let id = checkin.servingTypeId, let name = checkin.servingType {
+            _serving = State(initialValue: ServingType(id: id, name: name, position: id))
+            _preselectedServing = State(initialValue: true)
+        }
+        // Any field missing its server ID or omitted from a feed response must be loaded from
+        // `checkin/view` before saving so we don't accidentally clear it.
+        let venueComplete = checkin.venue.map { $0.foursquareId != nil } ?? true
+        let shopComplete = checkin.retailVenueKnown && (checkin.retailVenue.map { $0.foursquareId != nil } ?? true)
+        let friendsComplete = checkin.friendTagsKnown
+        let flavorsComplete = checkin.flavorProfileKnown && checkin.flavorTags.count == checkin.flavors.count
+        let servingComplete = checkin.servingType == nil || checkin.servingTypeId != nil
+        _detailsLoaded = State(initialValue: venueComplete && shopComplete && friendsComplete && flavorsComplete && servingComplete)
     }
 
     /// Finishes a check-in saved for later, as `beer` (the saved one, or one found for a saved
@@ -133,11 +153,9 @@ struct CheckInSheet: View {
                     comment
                     // The official app's order: serving, friends, venue, flavours, shop.
                     TaproomSection("Serving") { servingChips }
-                    if editing == nil {
-                        TaproomSection("With") { friendChips }
-                        TaproomSection("Where") { venueChips }
-                        TaproomSection("Flavours") { flavorChips }
-                    }
+                    TaproomSection("With") { friendChips }
+                    TaproomSection("Where") { venueChips }
+                    TaproomSection("Flavours") { flavorChips }
                     TaproomSection("Purchased at") { shopChips }
                     if let error {
                         Text(error).font(.footnote).foregroundStyle(.red)
@@ -204,8 +222,8 @@ struct CheckInSheet: View {
                 #endif
                 if editing == nil { location.start() }
             }
-            .task { if editing == nil { await options.loadFriends() } }
-            .task { await loadEditedShop() }
+            .task { await options.loadFriends() }
+            .task { await loadEditedDetails() }
             .task { await prefillRating() }
             .task { await loadBeerFlavors() }
             .onChange(of: options.servingTypes, initial: true) { preselectServing() }
@@ -304,6 +322,7 @@ struct CheckInSheet: View {
     }
 
     @ViewBuilder private var photoControls: some View {
+        let existingPhotoURL = editing?.photo.flatMap { $0.small ?? $0.medium ?? $0.large }
         if let photo {
             HStack(spacing: 10) {
                 Button { editingPhoto = true } label: {
@@ -314,7 +333,7 @@ struct CheckInSheet: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .accessibilityLabel("Edit photo")
-                Text("Photo added").font(.subheadline.weight(.medium))
+                Text(existingPhotoURL != nil ? "New photo" : "Photo added").font(.subheadline.weight(.medium))
                 Spacer(minLength: 0)
                 Button {
                     photoLoadTask?.cancel()
@@ -327,21 +346,40 @@ struct CheckInSheet: View {
                 }
                 .accessibilityLabel("Remove photo")
             }
-        } else {
-            TaproomButtonRow(spacing: 8) {
-                Button { showingCamera = true } label: { photoButtonLabel("Camera", systemImage: "camera") }
-                    .buttonStyle(TaproomOutlineButton())
-                    .disabled(!CameraPicker.isAvailable)
-                Button { useLastPhoto() } label: { photoButtonLabel("Last", systemImage: "clock.arrow.circlepath") }
-                    .buttonStyle(TaproomOutlineButton())
-                PhotosPicker(selection: $libraryItem, matching: .images) {
-                    Image(systemName: "photo.on.rectangle")
+        } else if let existingPhotoURL {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    CachedImage(url: existingPhotoURL, maxPixel: 96) {
+                        Taproom.glassInside
+                    }
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 32, height: 32)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    Text("Current photo")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Taproom.muted)
                 }
-                .buttonStyle(TaproomOutlineButton())
-                .frame(width: 44)
-                .fixedInButtonRow()
-                .accessibilityLabel("Photos")
+                photoButtonsRow
             }
+        } else {
+            photoButtonsRow
+        }
+    }
+
+    private var photoButtonsRow: some View {
+        TaproomButtonRow(spacing: 8) {
+            Button { showingCamera = true } label: { photoButtonLabel("Camera", systemImage: "camera") }
+                .buttonStyle(TaproomOutlineButton())
+                .disabled(!CameraPicker.isAvailable)
+            Button { useLastPhoto() } label: { photoButtonLabel("Last", systemImage: "clock.arrow.circlepath") }
+                .buttonStyle(TaproomOutlineButton())
+            PhotosPicker(selection: $libraryItem, matching: .images) {
+                Image(systemName: "photo.on.rectangle")
+            }
+            .buttonStyle(TaproomOutlineButton())
+            .frame(width: 44)
+            .fixedInButtonRow()
+            .accessibilityLabel("Photos")
         }
     }
 
@@ -356,21 +394,15 @@ struct CheckInSheet: View {
     }
 
     private var comment: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            TextField("What did you think?", text: $shout, axis: .vertical)
-                .focused($commentFocused)
-                .lineLimit(2...6)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .taproomCard()
-                .contentShape(RoundedRectangle(cornerRadius: 16))
-                .onTapGesture { commentFocused = true }
-                .accessibilityIdentifier("checkIn.commentField")
-            if editing?.comment != nil {
-                Text("Untappd keeps the existing comment if you leave this empty.")
-                    .font(.caption).foregroundStyle(Taproom.muted)
-            }
-        }
+        TextField("What did you think?", text: $shout, axis: .vertical)
+            .focused($commentFocused)
+            .lineLimit(2...6)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .taproomCard()
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+            .onTapGesture { commentFocused = true }
+            .accessibilityIdentifier("checkIn.commentField")
     }
 
     /// The serving styles that suit this drink: a spirit gets Neat, Rocks and so on, not Draft.
@@ -386,7 +418,7 @@ struct CheckInSheet: View {
                 }
                 ForEach(servingChoices) { t in
                     let on = serving?.id == t.id
-                    Button { commentFocused = false; serving = on ? nil : t } label: {
+                    Button { commentFocused = false; userTouchedServing = true; serving = on ? nil : t } label: {
                         HStack(spacing: 5) {
                             ServingIcon(name: t.name, size: 16, color: on ? Taproom.onAmber : Taproom.amber)
                             Text(t.name)
@@ -407,7 +439,7 @@ struct CheckInSheet: View {
         FlowLayout(spacing: 6) {
             ForEach(chipVenues) { v in
                 let on = venue?.id == v.id
-                Button { commentFocused = false; venue = on ? nil : v } label: {
+                Button { commentFocused = false; userTouchedVenue = true; venue = on ? nil : v } label: {
                     HStack(spacing: 5) {
                         if v.id == Venue.atHome.id {
                             Image(systemName: "house.fill").font(.caption2)
@@ -430,7 +462,7 @@ struct CheckInSheet: View {
         FlowLayout(spacing: 6) {
             ForEach(chipShops) { v in
                 let on = shop?.id == v.id
-                Button { commentFocused = false; shop = on ? nil : v; shopLoaded = true } label: {
+                Button { commentFocused = false; userTouchedShop = true; shop = on ? nil : v } label: {
                     Text(v.name).lineLimit(1).frame(maxWidth: 200)
                 }
                 .buttonStyle(TaproomChip(on: on))
@@ -439,7 +471,7 @@ struct CheckInSheet: View {
             if chipShops.isEmpty {
                 Button { commentFocused = false; showingShopPicker = true } label: { Text("+ Add shop") }
                     .buttonStyle(TaproomChip(on: false, dashed: true))
-                    .disabled(!shopLoaded)
+                    .disabled(!detailsLoaded && !userTouchedShop)
             } else {
                 Button { commentFocused = false; showingShopPicker = true } label: {
                     Image(systemName: "ellipsis").frame(width: 20)
@@ -461,6 +493,7 @@ struct CheckInSheet: View {
                 let on = tagged.contains { $0.id == u.id }
                 Button {
                     commentFocused = false
+                    userTouchedFriends = true
                     if on { tagged.removeAll { $0.id == u.id } } else { tagged.append(u) }
                 } label: {
                     HStack(spacing: 6) {
@@ -477,7 +510,7 @@ struct CheckInSheet: View {
                 ProgressView().frame(height: 34)
             }
             NavigationLink {
-                FriendPicker(selected: $tagged)
+                FriendPicker(selected: pickedFriends)
             } label: {
                 if suggested.isEmpty && others.isEmpty {
                     Text("+ Tag friends")
@@ -500,6 +533,7 @@ struct CheckInSheet: View {
                 let on = flavors.contains { $0.id == f.id }
                 Button {
                     commentFocused = false
+                    userTouchedFlavors = true
                     if on { flavors.removeAll { $0.id == f.id } } else { flavors.append(f) }
                 } label: {
                     HStack(spacing: 5) {
@@ -512,7 +546,7 @@ struct CheckInSheet: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
             NavigationLink {
-                FlavorPicker(selected: $flavors, common: beerFlavors)
+                FlavorPicker(selected: pickedFlavors, common: beerFlavors)
             } label: {
                 if common.isEmpty && others.isEmpty {
                     Text("+ Add flavours")
@@ -608,7 +642,22 @@ struct CheckInSheet: View {
     private var pickedVenue: Binding<Venue?> {
         Binding(get: { venue }, set: { v in
             venue = v
+            userTouchedVenue = true
             if let v, !chipVenues.contains(where: { $0.id == v.id }) { extraVenue = v }
+        })
+    }
+
+    private var pickedFriends: Binding<[User]> {
+        Binding(get: { tagged }, set: { users in
+            tagged = users
+            userTouchedFriends = true
+        })
+    }
+
+    private var pickedFlavors: Binding<[FlavorTag]> {
+        Binding(get: { flavors }, set: { tags in
+            flavors = tags
+            userTouchedFlavors = true
         })
     }
 
@@ -626,20 +675,54 @@ struct CheckInSheet: View {
     private var pickedShop: Binding<Venue?> {
         Binding(get: { shop }, set: { v in
             shop = v
-            shopLoaded = true
+            userTouchedShop = true
             if let v, !chipShops.contains(where: { $0.id == v.id }) { extraShop = v }
         })
     }
 
-    /// Looks up the edited checkin's shop when the checkin it was given didn't say.
-    private func loadEditedShop() async {
-        guard let editing, !shopLoaded else { return }
+    /// Looks up the edited checkin's full details (`checkin/view`) when the checkin from a feed
+    /// omitted any field or ID needed to save without clearing it.
+    private func loadEditedDetails() async {
+        guard let editing, !detailsLoaded else { return }
         guard let r = try? await UntappdAPI.shared.fetch(.checkinView(editing.id), as: CheckinView.self),
-              let c = r.checkin, c.retailVenueKnown, c.retailVenue.map({ $0.foursquareId != nil }) ?? true,
-              !shopLoaded else { return }
-        shop = c.retailVenue
-        extraShop = c.retailVenue ?? extraShop
-        shopLoaded = true
+              let c = r.checkin else { return }
+        var loadedVenue = c.venue
+        if let v = loadedVenue, v.foursquareId == nil, let id = v.venueId,
+           let info = try? await UntappdAPI.shared.fetch(.venueInfo(id), as: VenueInfo.self),
+           let full = info.venue {
+            var merged = v
+            merged.merge(full)
+            loadedVenue = merged
+        }
+        if !userTouchedVenue {
+            venue = loadedVenue
+            extraVenue = loadedVenue ?? extraVenue
+        }
+        if !userTouchedShop {
+            shop = c.retailVenue
+            extraShop = c.retailVenue ?? extraShop
+        }
+        if !userTouchedFriends {
+            tagged = c.taggedFriends
+        }
+        if !userTouchedFlavors {
+            flavors = c.flavorTags
+        }
+        if !userTouchedServing && !preselectedServing {
+            if let id = c.servingTypeId, let name = c.servingType {
+                serving = servingChoices.first { $0.id == id } ?? ServingType(id: id, name: name, position: id)
+                preselectedServing = true
+            } else if let name = c.servingType,
+                      let match = servingChoices.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                serving = match
+                preselectedServing = true
+            }
+        }
+        let venueOK = userTouchedVenue || (loadedVenue.map { $0.foursquareId != nil } ?? true)
+        let shopOK = userTouchedShop || (c.retailVenue.map { $0.foursquareId != nil } ?? true)
+        let flavorsOK = userTouchedFlavors || c.flavorTags.count == c.flavors.count
+        let servingOK = userTouchedServing || c.servingType == nil || serving != nil || c.servingTypeId != nil
+        detailsLoaded = venueOK && shopOK && flavorsOK && servingOK
     }
 
     // MARK: Actions
@@ -717,7 +800,7 @@ struct CheckInSheet: View {
     }
 
     private func loadBeerFlavors() async {
-        guard editing == nil, let beer else { return }
+        guard let beer else { return }
         let apply = { (l: FlavorTagList) in beerFlavors = l.items }
         if let l = try? await cacheThenNetwork(.beerFlavorProfile(beer.bid), as: FlavorTagList.self, onCached: apply) {
             apply(l)
@@ -726,9 +809,11 @@ struct CheckInSheet: View {
 
     /// Selects the edited checkin's serving type once the list of types has loaded.
     private func preselectServing() {
-        guard !preselectedServing else { return }
+        guard !preselectedServing, !userTouchedServing else { return }
         let match: ServingType?
         if let id = pending?.servingId {
+            match = servingChoices.first { $0.id == id }
+        } else if let id = editing?.servingTypeId {
             match = servingChoices.first { $0.id == id }
         } else if let name = editing?.servingType {
             match = servingChoices.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
@@ -744,7 +829,8 @@ struct CheckInSheet: View {
         guard !busy, !submitted else { return }
         error = nil
         if let editing {
-            if shopLoaded {
+            let needsVenueLookup = venue.map { $0.foursquareId == nil && $0.venueId != nil } ?? false
+            if detailsLoaded && !needsVenueLookup {
                 submitted = true
                 enqueueEdit(editing)
             } else {
@@ -808,11 +894,22 @@ struct CheckInSheet: View {
     }
 
     private func save(_ original: Checkin) async {
-        if !shopLoaded { await loadEditedShop() }
-        guard shopLoaded else {
-            // Saving now would remove the checkin's shop, if it has one.
-            error = "Couldn't load this checkin's shop. Check your connection and try again."
+        if !detailsLoaded { await loadEditedDetails() }
+        guard detailsLoaded else {
+            // Saving now would clear fields we haven't loaded yet.
+            error = "Couldn't load this checkin's details. Check your connection and try again."
             return
+        }
+        if let v = venue, v.foursquareId == nil, let id = v.venueId {
+            var resolved = v
+            if let info = try? await UntappdAPI.shared.fetch(.venueInfo(id), as: VenueInfo.self), let full = info.venue {
+                resolved.merge(full)
+            }
+            guard resolved.foursquareId != nil else {
+                error = "Couldn't look up \(v.name). Pick the venue again from the list."
+                return
+            }
+            venue = resolved
         }
         submitted = true
         enqueueEdit(original)
@@ -820,8 +917,18 @@ struct CheckInSheet: View {
 
     private func enqueueEdit(_ original: Checkin) {
         let username = discover.me?.userName ?? UserDefaults.standard.string(forKey: "username") ?? ""
-        let jobID = CheckinQueue.shared.enqueueEdit(original, rating: rating, shout: shout, serving: serving,
-                                                    shop: shop, username: username, photo: photo)
+        let jobID = CheckinQueue.shared.enqueueEdit(
+            original,
+            rating: rating,
+            shout: shout,
+            serving: serving,
+            venue: venue,
+            taggedFriends: tagged,
+            flavors: flavors,
+            shop: shop,
+            username: username,
+            photo: photo
+        )
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         dismissToToast(jobID: jobID)
     }

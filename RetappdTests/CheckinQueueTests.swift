@@ -203,6 +203,18 @@ final class CheckinQueueTests: XCTestCase {
         return try JSONDecoder().decode(Checkin.self, from: Data(json.utf8))
     }
 
+    private func parseForm(_ data: Data?) -> [String: String] {
+        guard let data, let body = String(data: data, encoding: .utf8), !body.isEmpty else { return [:] }
+        var result: [String: String] = [:]
+        for pair in body.split(separator: "&", omittingEmptySubsequences: true) {
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let key = String(parts[0]).removingPercentEncoding ?? String(parts[0])
+            let value = parts.count > 1 ? (String(parts[1]).removingPercentEncoding ?? String(parts[1])) : ""
+            result[key] = value
+        }
+        return result
+    }
+
     private func waitForUploads(in transport: MockCheckinTransport? = nil, count: Int) async {
         let t = transport ?? self.transport!
         await waitUntil { t.uploads.count >= count }
@@ -429,6 +441,8 @@ final class CheckinQueueTests: XCTestCase {
         XCTAssertTrue(refresh.request.url?.path.contains("/v4/checkin/edit/901") == true)
         let refreshBody = String(data: refresh.fileBytes ?? Data(), encoding: .utf8) ?? ""
         XCTAssertTrue(refreshBody.contains("is_photo=true"))
+        XCTAssertTrue(refreshBody.contains("checkin_tags=10%2C20") || refreshBody.contains("checkin_tags=10,20"))
+        XCTAssertTrue(refreshBody.contains("flavor_profiles=5"))
 
         // Refresh succeeds with fresh presigned URL -> retries Step 2 with freshURL
         transport.complete(
@@ -642,7 +656,10 @@ final class CheckinQueueTests: XCTestCase {
     func testEditCheckinPostsCheckinEditedWithUpdatedFields() async throws {
         let queue = makeQueue()
         let original = try sampleCheckin(id: 999)
+        let newVenue = Venue(venueId: 200, foursquareId: "venue-fsq-200", name: "The Taproom", lat: -33.86, lng: 151.20, isVerified: true)
         let newShop = Venue(venueId: 50, foursquareId: "shop-fsq-50", name: "Bottle Shop", isVerified: false)
+        let friend = User(id: 77, userName: "sam", firstName: "Sam", lastName: "Lee", avatar: nil)
+        let flavor = FlavorTag(id: 12, name: "Hoppy")
         let serving = try JSONDecoder().decode(
             ServingType.self,
             from: Data(#"{"container_id": 2, "container_name": "Can"}"#.utf8)
@@ -655,12 +672,19 @@ final class CheckinQueueTests: XCTestCase {
         defer { center.removeObserver(token) }
 
         let jobID = queue.enqueueEdit(original, rating: 4.5, shout: "Updated note", serving: serving,
+                                      venue: newVenue, taggedFriends: [friend], flavors: [flavor],
                                       shop: newShop, username: "alice", photo: sampleImage())
         await waitForUploads(count: 1)
 
         // Step 1: editCheckin
         let step1 = transport.uploads[0]
         XCTAssertTrue(step1.request.url?.path.contains("/v4/checkin/edit/999") == true)
+        let step1Form = parseForm(step1.fileBytes)
+        XCTAssertEqual(step1Form["foursquare_id"], "venue-fsq-200")
+        XCTAssertEqual(step1Form["checkin_tags"], "77")
+        XCTAssertEqual(step1Form["flavor_profiles"], "12")
+        XCTAssertEqual(step1Form["container_id"], "2")
+        XCTAssertEqual(step1Form["purchase_foursquare_id"], "shop-fsq-50")
         let destURL = "https://assets.untappd.com/photos/999-new.jpg"
         transport.complete(
             taskDescription: step1.taskDescription,
@@ -683,9 +707,58 @@ final class CheckinQueueTests: XCTestCase {
         XCTAssertEqual(editedCheckin?.rating, 4.5)
         XCTAssertEqual(editedCheckin?.comment, "Updated note")
         XCTAssertEqual(editedCheckin?.servingType, "Can")
+        XCTAssertEqual(editedCheckin?.servingTypeId, 2)
+        XCTAssertEqual(editedCheckin?.venue?.foursquareId, "venue-fsq-200")
+        XCTAssertEqual(editedCheckin?.taggedFriends, [friend])
+        XCTAssertEqual(editedCheckin?.flavorTags, [flavor])
+        XCTAssertEqual(editedCheckin?.flavors, ["Hoppy"])
         XCTAssertEqual(editedCheckin?.retailVenue?.foursquareId, "shop-fsq-50")
         XCTAssertEqual(editedCheckin?.photo?.large?.absoluteString, destURL)
         XCTAssertEqual(queue.completedToast?.message, "Updated Pacific Ale")
+    }
+
+    func testEditCheckinClearsFieldsWhenEmptied() async throws {
+        let queue = makeQueue()
+        let original = try sampleCheckin(id: 998)
+
+        var editedCheckin: Checkin?
+        let token = center.addObserver(forName: .checkinEdited, object: nil, queue: nil) { note in
+            editedCheckin = note.object as? Checkin
+        }
+        defer { center.removeObserver(token) }
+
+        queue.enqueueEdit(original, rating: 0, shout: "", serving: nil,
+                          venue: nil, taggedFriends: [], flavors: [],
+                          shop: nil, username: "alice", photo: nil)
+        await waitForUploads(count: 1)
+
+        let step1 = transport.uploads[0]
+        let step1Form = parseForm(step1.fileBytes)
+        XCTAssertEqual(step1Form["foursquare_id"], "")
+        XCTAssertEqual(step1Form["checkin_tags"], "")
+        XCTAssertEqual(step1Form["flavor_profiles"], "")
+        XCTAssertEqual(step1Form["container_id"], "")
+        XCTAssertEqual(step1Form["shout"], "")
+        XCTAssertEqual(step1Form["purchase_foursquare_id"], "")
+        XCTAssertNil(step1Form["geolat"])
+        XCTAssertNil(step1Form["geolng"])
+
+        transport.complete(
+            taskDescription: step1.taskDescription,
+            status: 200,
+            json: #"{"meta":{"code":200},"response":{"result":"success"}}"#
+        )
+
+        XCTAssertTrue(queue.jobs.isEmpty)
+        XCTAssertNil(editedCheckin?.rating)
+        XCTAssertNil(editedCheckin?.comment)
+        XCTAssertNil(editedCheckin?.servingType)
+        XCTAssertNil(editedCheckin?.servingTypeId)
+        XCTAssertNil(editedCheckin?.venue)
+        XCTAssertTrue(editedCheckin?.taggedFriends.isEmpty == true)
+        XCTAssertTrue(editedCheckin?.flavorTags.isEmpty == true)
+        XCTAssertTrue(editedCheckin?.flavors.isEmpty == true)
+        XCTAssertNil(editedCheckin?.retailVenue)
     }
 
     // MARK: Background failure local notification

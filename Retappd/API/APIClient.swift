@@ -557,23 +557,26 @@ extension APIRequest {
         APIRequest(method: .post, path: "/v4/checkin/delete/\(id)", form: [:])
     }
 
-    /// Changes a checkin's rating, comment, serving type and shop, sending its beer and venue back
-    /// unchanged as the official app does. Untappd treats an empty `shout`, `checkin_tags` or
-    /// `flavor_profiles` as "leave as is", so a comment can be changed but not cleared.
-    ///
-    /// `purchase_foursquare_id` is the opposite: leaving it out (or sending it empty) removes the
-    /// checkin's shop, so `purchaseFoursquareId` must be the shop to keep, or nil to remove it.
+    /// Edits a checkin's rating, comment, serving style, tagged friends, venue, flavours, shop and
+    /// photo. Verified live against Untappd on 2026-12-15: sending an empty value for `shout`,
+    /// `foursquare_id`, `container_id`, `checkin_tags`, `flavor_profiles` or `purchase_foursquare_id`
+    /// (and `0` for `rating`) clears that field on the server, so every field must be sent back with
+    /// its desired value.
     static func editCheckin(_ checkin: Checkin, rating: Double, shout: String, containerId: Int?,
+                            venueFoursquareId: String? = nil, venueLat: Double? = nil, venueLng: Double? = nil,
+                            taggedUserIds: [Int] = [], flavorIds: [Int] = [],
                             purchaseFoursquareId: String?, isPhoto: Bool = false) -> APIRequest {
         editCheckin(
             checkinId: checkin.id,
             beerBid: checkin.beerLite?.bid,
-            venueFoursquareId: checkin.venue?.foursquareId,
-            venueLat: checkin.venue?.lat,
-            venueLng: checkin.venue?.lng,
+            venueFoursquareId: venueFoursquareId,
+            venueLat: venueLat,
+            venueLng: venueLng,
             rating: rating,
             shout: shout,
             containerId: containerId,
+            taggedUserIds: taggedUserIds,
+            flavorIds: flavorIds,
             purchaseFoursquareId: purchaseFoursquareId,
             isPhoto: isPhoto
         )
@@ -581,14 +584,16 @@ extension APIRequest {
 
     static func editCheckin(checkinId: Int, beerBid: Int?, venueFoursquareId: String?,
                             venueLat: Double?, venueLng: Double?, rating: Double, shout: String,
-                            containerId: Int?, purchaseFoursquareId: String?,
-                            isPhoto: Bool = false) -> APIRequest {
+                            containerId: Int?, taggedUserIds: [Int] = [], flavorIds: [Int] = [],
+                            purchaseFoursquareId: String?, isPhoto: Bool = false) -> APIRequest {
         let tz = TimeZone.current
         var form = [
             "rating": rating > 0 ? String(format: "%.2f", rating) : "0",
             "shout": shout,
-            "checkin_tags": "",
-            "flavor_profiles": "",
+            "checkin_tags": taggedUserIds.map(String.init).joined(separator: ","),
+            "flavor_profiles": flavorIds.map(String.init).joined(separator: ","),
+            "foursquare_id": venueFoursquareId ?? "",
+            "container_id": containerId.map(String.init) ?? "",
             "is_photo": isPhoto ? "true" : "false",
             "photo_file_ext": "jpg",
             "gmt_offset": gmtOffsetString(for: tz),
@@ -596,9 +601,7 @@ extension APIRequest {
             "purchase_foursquare_id": purchaseFoursquareId ?? "",
         ]
         if let beerBid { form["bid"] = "\(beerBid)" }
-        if let containerId { form["container_id"] = "\(containerId)" }
-        if let venueFoursquareId { form["foursquare_id"] = venueFoursquareId }
-        if let venueLat, let venueLng {
+        if venueFoursquareId != nil, let venueLat, let venueLng {
             form["geolat"] = String(format: "%.6f", venueLat)
             form["geolng"] = String(format: "%.6f", venueLng)
         }

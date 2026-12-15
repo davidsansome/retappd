@@ -409,10 +409,19 @@ struct Checkin: Decodable, Hashable, Identifiable {
     var commentCount: Int
     var photo: Photo?
     var taggedFriends: [User]
+    /// Whether the response had a `friend_tags` key at all, so an empty `taggedFriends` means
+    /// "none" rather than "not told". Editing a checkin clears its tagged friends unless sent back.
+    var friendTagsKnown: Bool
     var comments: [Comment]
     var flavors: [String]
+    /// Flavour tags with their Untappd `tag_id`s, used when editing a checkin.
+    var flavorTags: [FlavorTag]
+    /// Whether the response had a `flavor_profile` key at all, so empty `flavors` means "none"
+    /// rather than "not told". Editing a checkin clears its flavours unless sent back.
+    var flavorProfileKnown: Bool
     var badges: [Badge]
     var servingType: String?
+    var servingTypeId: Int?
 
     struct Photo: Hashable {
         var small: URL?
@@ -523,19 +532,25 @@ struct Checkin: Decodable, Hashable, Identifiable {
 
         photo = c.items("media", MediaItem.self).first?.photo
         taggedFriends = c.items("friend_tags", TagItem.self).compactMap(\.user)
+        friendTagsKnown = c.contains(AnyKey("friend_tags"))
         comments = c.items("comments")
+        flavorTags = c.items("flavor_profile", FlavorTag.self)
         flavors = c.items("flavor_profile", Flavor.self).compactMap(\.name)
+        flavorProfileKnown = c.contains(AnyKey("flavor_profile"))
         badges = c.items("badges")
-        // Only seen empty in captures; accept serving-type objects, arrays or plain strings.
-        servingType = c.obj("serving_types", Flavor.self)?.name
-            ?? c.items("serving_types", Flavor.self).first?.name
-            ?? c.list("serving_types", Flavor.self).first?.name
-            ?? c.obj("serving_type", Flavor.self)?.name
-            ?? c.items("serving_type", Flavor.self).first?.name
-            ?? c.list("serving_type", Flavor.self).first?.name
+        // Accept serving-type objects, arrays or plain strings.
+        let serving = c.obj("serving_types", Flavor.self)
+            ?? c.items("serving_types", Flavor.self).first
+            ?? c.list("serving_types", Flavor.self).first
+            ?? c.obj("serving_type", Flavor.self)
+            ?? c.items("serving_type", Flavor.self).first
+            ?? c.list("serving_type", Flavor.self).first
+        servingType = serving?.name
+        servingTypeId = serving?.id
     }
 
     private struct Flavor: Decodable {
+        var id: Int?
         var name: String?
         init(from decoder: Decoder) throws {
             if let s = (try? decoder.singleValueContainer().decode(String.self))?
@@ -544,6 +559,7 @@ struct Checkin: Decodable, Hashable, Identifiable {
                 return
             }
             let c = try decoder.container(keyedBy: AnyKey.self)
+            id = c.int("container_id")
             name = c.text("tag_name") ?? c.text("container_name") ?? c.text("serving_type")
                 ?? c.text("serving_name") ?? c.text("serving_type_name") ?? c.text("type_name") ?? c.text("name")
         }
