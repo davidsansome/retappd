@@ -236,18 +236,15 @@ struct CheckinDestinations: ViewModifier {
     }
 }
 
-/// The Toast button at the end of a feed row's toasts.
+/// The Toast button at the end of a feed row's toasts: icon-only to leave room for toasters.
 struct ToastButton: View {
     let checkin: Checkin
     let toast: () -> Void
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize: CGFloat = 18
 
     var body: some View {
         Button(action: toast) {
-            HStack(spacing: 4) {
-                Image("toast").resizable().scaledToFit().frame(width: 18, height: 18)
-                Text(checkin.youToasted ? "Toasted" : "Toast").font(.subheadline.weight(.medium))
-            }
-            .padding(.horizontal, 4)
+            Image("toast").resizable().scaledToFit().frame(width: iconSize, height: iconSize)
         }
         .buttonStyle(TaproomChip(on: checkin.youToasted))
         .accessibilityAddTraits(checkin.youToasted ? .isSelected : [])

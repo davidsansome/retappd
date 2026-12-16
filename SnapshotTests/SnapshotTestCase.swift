@@ -246,10 +246,11 @@ class SnapshotTestCase: XCTestCase {
             traits: resolvedTraits
         )
 
-        // Headless CI software-Metal rendering of Liquid Glass / blur effects under
-        // `drawHierarchyInKeyWindow: true` has 1–3% pixel variance vs. local GPUs.
-        let precision: Float = drawHierarchyInKeyWindow ? 0.96 : 0.99
-        let perceptualPrecision: Float = drawHierarchyInKeyWindow ? 0.94 : 0.98
+        // `perceptualPrecision` absorbs subtle GPU vs. software-Metal shading differences on
+        // blur / Liquid Glass surfaces, while a tight `precision` catches localized UI changes
+        // (such as a single button or footer row) even on large iPad screens.
+        let precision: Float = 0.998
+        let perceptualPrecision: Float = 0.98
 
         assertSnapshot(
             of: vc,

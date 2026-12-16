@@ -269,15 +269,19 @@ struct CheckinRow<MenuItems: View>: View {
     }
 
     private var withFriends: some View {
-        CheckinUserList(users: checkin.taggedFriends) {
+        let options = CheckInOptions.shared
+        let sorted = User.sortedFriendsFirst(checkin.taggedFriends, friendIDs: options.friendIDs, selfID: options.meID)
+        return CheckinUserList(users: sorted) {
             Text("With:").foregroundStyle(Taproom.muted)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("With " + checkin.taggedFriends.map(\.displayName).formatted(.list(type: .and)))
+        .accessibilityLabel("With " + sorted.map(\.displayName).formatted(.list(type: .and)))
     }
 
     private var toastList: some View {
-        CheckinUserList(users: checkin.toasters, extraCount: max(0, checkin.toastCount - checkin.toasters.count)) {
+        let options = CheckInOptions.shared
+        let sorted = User.sortedFriendsFirst(checkin.toasters, friendIDs: options.friendIDs, selfID: options.meID)
+        return CheckinUserList(users: sorted, extraCount: max(0, checkin.toastCount - checkin.toasters.count)) {
             ToastPrefixIcon()
         }
         .accessibilityElement(children: .combine)
@@ -289,6 +293,7 @@ struct CheckinRow<MenuItems: View>: View {
         if checkin.commentCount > 0 {
             Label("\(checkin.commentCount)", systemImage: "bubble.right")
                 .font(.caption).foregroundStyle(Taproom.muted).labelStyle(TightLabel())
+                .fixedSize()
                 .accessibilityLabel("\(checkin.commentCount) comments")
         }
         if let toast { ToastButton(checkin: checkin, toast: toast) }
@@ -357,18 +362,32 @@ struct CheckinMenuItems: View {
     }
 }
 
-/// A wrapping row of users (avatar + short name, no chip border) led by a prefix, used in a
-/// checkin card's footer for both tagged friends and toasts.
+/// A wrapping row of users (avatar + short name, no chip border) led by a prefix, capped at
+/// `maxLines` (default 2) with a trailing "+n" count whenever users are hidden client-side or
+/// `extraCount > 0`. Used in a checkin card's footer for both tagged friends and toasts.
 struct CheckinUserList<Prefix: View>: View {
     let users: [User]
     var extraCount: Int = 0
+    var maxLines: Int = 2
     @ViewBuilder var prefix: () -> Prefix
     @ScaledMetric(relativeTo: .caption) private var avatarSize: CGFloat = 20
 
     var body: some View {
-        FlowLayout(spacing: 8, verticalSpacing: 4) {
+        // Deduplicate by User.id so ForEach keeps stable avatar identity across re-sorts.
+        var seen = Set<Int>()
+        let unique = users.filter { seen.insert($0.id).inserted }
+        let candidates = Array(unique.prefix(ElidingFlowLayout.maxCandidates))
+        let baseExtra = max(0, extraCount) + max(0, unique.count - candidates.count)
+        let badgeCount = baseExtra > 0 ? candidates.count + 1 : candidates.count
+        return ElidingFlowLayout(
+            maxLines: maxLines,
+            spacing: 8,
+            verticalSpacing: 4,
+            hasBaseExtra: baseExtra > 0
+        ) {
             prefix()
-            ForEach(users) { u in
+                .layoutValue(key: ElidingFlowRoleKey.self, value: .prefix)
+            ForEach(candidates) { u in
                 HStack(spacing: 4) {
                     Avatar(url: u.avatar, size: avatarSize)
                         .accessibilityHidden(true)
@@ -376,13 +395,215 @@ struct CheckinUserList<Prefix: View>: View {
                         .foregroundStyle(Taproom.ink)
                         .lineLimit(1)
                 }
+                .layoutValue(key: ElidingFlowRoleKey.self, value: .user)
             }
-            if extraCount > 0 {
-                Text(users.isEmpty ? "\(extraCount)" : "+\(extraCount)")
+            ForEach(0..<badgeCount, id: \.self) { shown in
+                let hidden = (candidates.count - shown) + baseExtra
+                Text(shown == 0 ? "\(hidden)" : "+\(hidden)")
                     .foregroundStyle(Taproom.muted)
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
+                    .layoutValue(key: ElidingFlowRoleKey.self, value: .badge(shown: shown))
             }
         }
+        .clipped()
         .font(.caption)
+    }
+}
+
+enum ElidingFlowRole: Equatable {
+    case prefix
+    case user
+    case badge(shown: Int)
+}
+
+struct ElidingFlowRoleKey: LayoutValueKey {
+    static let defaultValue: ElidingFlowRole = .user
+}
+
+/// Wraps prefix and user items into at most `maxLines` rows. When not all users fit or
+/// `hasBaseExtra` is true, places the corresponding `.badge(shown:)` subview at the end of the
+/// last row, popping trailing users if needed so the badge always fits within `maxLines`.
+struct ElidingFlowLayout: Layout {
+    /// Upper bound on candidate user views handed to layout: more than can ever fit in 2 lines on
+    /// any iOS/iPadOS screen, keeping layout bounded even for huge lists.
+    static let maxCandidates = 40
+
+    var maxLines: Int = 2
+    var spacing: CGFloat = 8
+    var verticalSpacing: CGFloat? = nil
+    var hasBaseExtra: Bool
+
+    private var rowSpacing: CGFloat { verticalSpacing ?? spacing }
+
+    struct Row: Equatable {
+        var indices: [Int] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+
+        mutating func append(_ index: Int, size: CGSize, spacing: CGFloat) {
+            width = indices.isEmpty ? size.width : width + spacing + size.width
+            height = max(height, size.height)
+            indices.append(index)
+        }
+
+        mutating func removeLast(sizes: [Int: CGSize], spacing: CGFloat) {
+            guard !indices.isEmpty else { return }
+            indices.removeLast()
+            width = 0
+            height = 0
+            for (offset, idx) in indices.enumerated() {
+                guard let size = sizes[idx] else { continue }
+                width = offset == 0 ? size.width : width + spacing + size.width
+                height = max(height, size.height)
+            }
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let height = rows.map(\.height).reduce(0, +) + rowSpacing * CGFloat(max(rows.count - 1, 0))
+        let width = rows.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width.map { min($0, width) } ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = arrange(width: bounds.width, subviews: subviews)
+        var placed = Set<Int>()
+        var y = bounds.minY
+        for row in rows {
+            var x = bounds.minX
+            for i in row.indices {
+                placed.insert(i)
+                let prop = fitting(subviews[i], width: bounds.width)
+                let size = subviews[i].sizeThatFits(prop)
+                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: prop)
+                x += size.width + spacing
+            }
+            y += row.height + rowSpacing
+        }
+        let hidden = CGPoint(x: bounds.maxX + 10_000, y: bounds.maxY + 10_000)
+        for i in subviews.indices where !placed.contains(i) {
+            subviews[i].place(at: hidden, proposal: ProposedViewSize(width: 0, height: 0))
+        }
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+        var prefixIndices: [Int] = []
+        var userIndices: [Int] = []
+        var badgeIndices: [Int: Int] = [:]
+        for i in subviews.indices {
+            switch subviews[i][ElidingFlowRoleKey.self] {
+            case .prefix: prefixIndices.append(i)
+            case .user: userIndices.append(i)
+            case .badge(let shown): badgeIndices[shown] = i
+            }
+        }
+        return Self.arrange(
+            width: width,
+            maxLines: maxLines,
+            spacing: spacing,
+            prefixIndices: prefixIndices,
+            userIndices: userIndices,
+            badgeIndices: badgeIndices,
+            hasBaseExtra: hasBaseExtra
+        ) { idx in
+            subviews[idx].sizeThatFits(fitting(subviews[idx], width: width))
+        }
+    }
+
+    /// Pure arrangement algorithm, separated from `LayoutSubviews` so every edge case can be
+    /// unit-tested deterministically without `UIHostingController` timing.
+    static func arrange(
+        width: CGFloat,
+        maxLines: Int,
+        spacing: CGFloat,
+        prefixIndices: [Int],
+        userIndices: [Int],
+        badgeIndices: [Int: Int],
+        hasBaseExtra: Bool,
+        measure: (Int) -> CGSize
+    ) -> [Row] {
+        let limit = max(1, maxLines)
+        // Small tolerance prevents sub-pixel rounding between sizeThatFits and placeSubviews
+        // from dropping an item that just fit.
+        let maxWidth = width.isFinite ? width + 0.01 : .infinity
+
+        var sizes: [Int: CGSize] = [:]
+        var rows: [Row] = []
+
+        for idx in prefixIndices {
+            let size = measure(idx)
+            sizes[idx] = size
+            if rows.isEmpty {
+                rows.append(Row(indices: [idx], width: size.width, height: size.height))
+            } else {
+                let needed = rows[rows.count - 1].width + spacing + size.width
+                if needed <= maxWidth || rows.count >= limit {
+                    rows[rows.count - 1].append(idx, size: size, spacing: spacing)
+                } else {
+                    rows.append(Row(indices: [idx], width: size.width, height: size.height))
+                }
+            }
+        }
+        let prefixItemCount = rows.reduce(0) { $0 + $1.indices.count }
+
+        var shown = 0
+        for idx in userIndices {
+            let size = measure(idx)
+            sizes[idx] = size
+            if rows.isEmpty {
+                rows.append(Row(indices: [idx], width: size.width, height: size.height))
+                shown += 1
+            } else {
+                let needed = rows[rows.count - 1].width + spacing + size.width
+                if needed <= maxWidth {
+                    rows[rows.count - 1].append(idx, size: size, spacing: spacing)
+                    shown += 1
+                } else if rows.count < limit {
+                    rows.append(Row(indices: [idx], width: size.width, height: size.height))
+                    shown += 1
+                } else {
+                    break
+                }
+            }
+        }
+
+        if shown < userIndices.count || hasBaseExtra {
+            while true {
+                guard let badgeIdx = badgeIndices[shown] else { break }
+                let badgeSize = measure(badgeIdx)
+                sizes[badgeIdx] = badgeSize
+                if rows.isEmpty {
+                    rows.append(Row(indices: [badgeIdx], width: badgeSize.width, height: badgeSize.height))
+                    break
+                }
+                let lastRow = rows[rows.count - 1]
+                let needed = lastRow.indices.isEmpty ? badgeSize.width : lastRow.width + spacing + badgeSize.width
+                if needed <= maxWidth {
+                    rows[rows.count - 1].append(badgeIdx, size: badgeSize, spacing: spacing)
+                    break
+                } else if rows.count < limit {
+                    rows.append(Row(indices: [badgeIdx], width: badgeSize.width, height: badgeSize.height))
+                    break
+                } else if shown > 0, rows.reduce(0, { $0 + $1.indices.count }) > prefixItemCount {
+                    rows[rows.count - 1].removeLast(sizes: sizes, spacing: spacing)
+                    if rows[rows.count - 1].indices.isEmpty {
+                        rows.removeLast()
+                    }
+                    shown -= 1
+                } else {
+                    rows[rows.count - 1].append(badgeIdx, size: badgeSize, spacing: spacing)
+                    break
+                }
+            }
+        }
+
+        return rows
+    }
+
+    private func fitting(_ subview: LayoutSubview, width: CGFloat) -> ProposedViewSize {
+        ProposedViewSize(width: width.isFinite ? width : nil, height: nil)
     }
 }
 

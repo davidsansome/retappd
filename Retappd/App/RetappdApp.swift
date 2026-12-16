@@ -424,7 +424,9 @@ extension RootTabs {
     /// Loads the signed-in user's profile (cache-first) for showing their own avatar in toasts.
     private func loadMe() async {
         let apply = { (info: UserInfo) in
-            guard let me = info.user?.asUser, me.id != 0 else { return }
+            guard var me = info.user?.asUser, me.id != 0 else { return }
+            if me.relationship == nil { me.relationship = "self" }
+            CheckInOptions.shared.meID = me.id
             feed.me = me
             profile.me = me
             discover.me = me

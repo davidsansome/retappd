@@ -86,12 +86,13 @@ struct User: Decodable, Hashable, Identifiable {
     }
     var isFriend: Bool { relationship == "friends" }
 
-    init(id: Int, userName: String, firstName: String?, lastName: String?, avatar: URL?) {
+    init(id: Int, userName: String, firstName: String?, lastName: String?, avatar: URL?, relationship: String? = nil) {
         self.id = id
         self.userName = userName
         self.firstName = firstName
         self.lastName = lastName
         self.avatar = avatar
+        self.relationship = relationship
     }
 
     init(from decoder: Decoder) throws {
@@ -110,6 +111,15 @@ struct User: Decodable, Hashable, Identifiable {
         let words = queryWords(query)
         guard !words.isEmpty else { return users }
         return users.filter { $0.matches(words: words) }
+    }
+
+    /// Orders friends (and the signed-in user) first, keeping everyone else after, while preserving
+    /// relative order within each group.
+    static func sortedFriendsFirst(_ users: [User], friendIDs: Set<Int> = [], selfID: Int? = nil) -> [User] {
+        func isPreferred(_ u: User) -> Bool {
+            u.isFriend || u.relationship == "self" || (selfID != nil && u.id == selfID) || friendIDs.contains(u.id)
+        }
+        return users.filter(isPreferred) + users.filter { !isPreferred($0) }
     }
 
     static func queryWords(_ query: String) -> [String] {
@@ -1318,7 +1328,8 @@ struct UserStats: Decodable {
 
 extension UserInfo.Profile {
     var asUser: User {
-        User(id: id, userName: userName, firstName: firstName, lastName: lastName, avatar: avatar)
+        User(id: id, userName: userName, firstName: firstName, lastName: lastName, avatar: avatar,
+             relationship: relationship)
     }
 }
 

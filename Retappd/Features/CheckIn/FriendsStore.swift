@@ -23,6 +23,11 @@ final class CheckInOptions {
 
     private(set) var recentlyTagged: [User] = []
     private(set) var friends: [User] = []
+    /// IDs of every friend in `friends`, for O(1) membership checks when rendering feed cards.
+    private(set) var friendIDs: Set<Int> = []
+    /// Signed-in user's ID, so their own toast/tag sorts with friends even if the server omits
+    /// `relationship: "self"`.
+    var meID: Int?
     /// The same friends with when each friendship was made, in the order the server sent them.
     private(set) var friendships: [Friend] = []
     /// Why the friends list couldn't load, when nothing is showing.
@@ -162,6 +167,8 @@ final class CheckInOptions {
         loadedFriends = false
         loadedRecent = false
         friends = []
+        friendIDs = []
+        meID = nil
         friendships = []
         recentlyTagged = []
         recentVenues = []
@@ -487,6 +494,7 @@ final class CheckInOptions {
         out = Friend.sortedByRecent(added) + out
         friendships = out
         friends = friendships.map(\.user)
+        friendIDs = Set(out.map(\.id))
     }
 
     /// Reloads the friends list from the network (the Friends screen's pull to refresh and each
