@@ -307,12 +307,21 @@ run_platform() {
   return 0
 }
 
+SNAPSHOT_PRE_RUN_FP=""
+if [[ "$RECORD" -eq 0 && "$PLATFORM" == "all" && ${#ONLY_TESTING[@]} -eq 0 && -x "${SCRIPT_DIR}/hooks/snapshot-gate.py" ]]; then
+  SNAPSHOT_PRE_RUN_FP="$("${SCRIPT_DIR}/hooks/snapshot-gate.py" --print-fingerprint "$REPO_ROOT" || true)"
+fi
+
 overall=0
 if [[ "$PLATFORM" == "all" || "$PLATFORM" == "iphone" ]]; then
   run_platform "iphone" || overall=1
 fi
 if [[ "$PLATFORM" == "all" || "$PLATFORM" == "ipad" ]]; then
   run_platform "ipad" || overall=1
+fi
+
+if [[ "$overall" -eq 0 && -n "$SNAPSHOT_PRE_RUN_FP" ]]; then
+  "${SCRIPT_DIR}/hooks/snapshot-gate.py" --write-stamp "$REPO_ROOT" --expected "$SNAPSHOT_PRE_RUN_FP" || true
 fi
 
 exit "$overall"

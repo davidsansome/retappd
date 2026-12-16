@@ -24,6 +24,10 @@ When you need a new shared style, add it to `Taproom.swift` and describe it in D
   `Package.resolved`.
 - Run the unit tests (`RetappdTests`) with `xcodebuild … test` before committing; CI doesn't
   run them.
+- Run the visual snapshot tests (`./scripts/snapshot-tests.sh --result-dir .build/snapshot-results`)
+  before committing changes to `Retappd/`, `RetappdNotificationService/`, `SnapshotTests/`,
+  `project.yml`, or `Package.resolved`. Never run `--record` without asking the user first; if a
+  snapshot diffs, stop and let the user inspect the diff.
 - Info.plist keys (permission prompts and so on) are `INFOPLIST_KEY_…` settings in
   `project.yml`.
 
