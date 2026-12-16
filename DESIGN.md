@@ -105,7 +105,7 @@ System font throughout (SF Pro), so Dynamic Type works.
 | `TaproomRichText(html:)` | Text with Untappd's bits of HTML turned into tappable links (ink, underlined, so they stand out from muted text without using amber), bold and italics; other tags are dropped | API text that can contain HTML, such as a badge's description. Style it like any `Text` |
 | `TaproomRowStyle` + `.taproomRowDivider()` | Full-width tappable row with a pressed highlight, and a 1pt warm line under it | Lists laid out on the page: venues, beers, search results |
 | `CardLinkStyle` | Dims a whole card a little while pressed | A card that opens something (feed cards, the "You're probably at" card) |
-| `HadCorner(size:)` | A green triangle with a tick in a corner (28pt default, top-right). Clip it to the owner's rounded corner | A beer the signed-in user has had: the top-right of a feed card (other people's checkins), and of the 44pt label in a `BeerRow` (18pt) |
+| `HadCorner(size:)` | A green triangle with a tick in a corner (28pt default, top-right). Clip it to the owner's rounded corner when needed | A beer the signed-in user has had: the top-right of a feed card (other people's checkins), of a `BeerRow` / `UserBeerRow` (28pt), and of the 96pt hero label on a beer page (30pt) |
 
 Existing shared views that already fit: `ServingIcon` (pass `color:` — amber normally,
 `Taproom.onAmber` on an amber chip), `Avatar`, `FlowLayout`, `VenueRow`, and

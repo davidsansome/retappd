@@ -457,10 +457,6 @@ struct BeerRow: View {
                     .accessibilityLabel("Number \(number)")
             }
             BeerLabel(beer: beer.label, brewery: beer.breweryLabel, size: 44, cornerRadius: 8)
-                .overlay(alignment: .topTrailing) {
-                    if HadBeers.shared.has(beer) { HadCorner(size: 18) }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 2) {
                 Text(beer.name).font(.body.weight(.semibold)).lineLimit(1)
                 let meta = [beer.brewery, beer.style, beer.abv.map { "\($0.formatted(.number.precision(.fractionLength(0...1))))%" }, detail]
@@ -476,8 +472,12 @@ struct BeerRow: View {
         }
         .foregroundStyle(Taproom.ink)
         .padding(.vertical, 8)
-        .frame(minHeight: 60)
+        .padding(.trailing, 20)
+        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
         .contentShape(Rectangle())
+        .overlay(alignment: .topTrailing) {
+            if HadBeers.shared.has(beer) { HadCorner() }
+        }
     }
 }
 

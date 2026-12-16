@@ -303,12 +303,6 @@ private struct UserBeerRow: View {
     var body: some View {
         HStack(spacing: 12) {
             BeerLabel(beer: item.beer.label, brewery: item.brewery?.label, size: 48, cornerRadius: 10)
-                .overlay(alignment: .topTrailing) {
-                    if !isOwnProfile && HadBeers.shared.has(item.beerLite) {
-                        HadCorner(size: 18)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 10))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.beer.name)
@@ -353,7 +347,13 @@ private struct UserBeerRow: View {
         }
         .foregroundStyle(Taproom.ink)
         .padding(.vertical, 10)
-        .frame(minHeight: 68)
+        .padding(.trailing, isOwnProfile ? 0 : 20)
+        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+        .overlay(alignment: .topTrailing) {
+            if !isOwnProfile && HadBeers.shared.has(item.beerLite) {
+                HadCorner()
+            }
+        }
         .accessibilityElement(children: .combine)
     }
 
