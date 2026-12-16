@@ -11,15 +11,11 @@ concurrency:
 
 jobs:
   snapshots:
-    name: Snapshots (${{ matrix.platform }})
+    name: Snapshots (iOS)
     # GitHub-hosted Xcode 27 arm64 runner image (includes Xcode 27.0–27.2 and iOS 27.0 runtime,
     # matching the pinned IOS_RUNTIME in scripts/snapshot-tests.sh).
     runs-on: xcode-27
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [iphone, ipad]
 
     steps:
       - uses: actions/checkout@v4
@@ -33,16 +29,25 @@ jobs:
             brew install xcodegen
           fi
 
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: spm-${{ runner.os }}-ios-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            spm-${{ runner.os }}-ios-
+
       - name: Run snapshot tests
         run: |
           scripts/snapshot-tests.sh \
-            --platform "${{ matrix.platform }}" \
-            --result-dir "${{ runner.temp }}/snapshot-results"
+            --platform all \
+            --result-dir "${{ runner.temp }}/snapshot-results" \
+            --cloned-source-packages "${{ runner.temp }}/SourcePackages"
 
-      - name: Upload failure diffs
+      - name: Upload failure diffs & logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: snapshot-diffs-${{ matrix.platform }}
-          path: ${{ runner.temp }}/snapshot-results/*.xcresult
+          name: snapshot-diffs-ios
+          path: ${{ runner.temp }}/snapshot-results
           retention-days: 7
