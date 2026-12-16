@@ -1008,20 +1008,23 @@ extension View {
 
 /// The app's bottom bar: the tabs on the left and one context action (Search, Scan…) as a dark
 /// button on the right, within thumb reach. It belongs at the bottom of each tab's root screen,
-/// so it slides away with the root when something is pushed, and it steps aside for the keyboard.
+/// so it slides away with the root when something is pushed. By default it steps aside for the
+/// keyboard; pass `hidesWithKeyboard: false` (as Discover does) so it stays pinned above the
+/// keyboard and lets you switch tabs without dismissing it first.
 /// Put a `TaproomBarAction` in `action`. When the text is too large for everything to fit on one
 /// line, the action drops to its icon alone, then the tabs do too; nothing wraps or clips.
 struct TaproomTabBar<Value: Hashable, Action: View>: View {
     let tabs: [TaproomTab<Value>]
     let selection: Value
     let select: (Value) -> Void
+    var hidesWithKeyboard = true
     @ViewBuilder var action: Action
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var keyboardShown = false
 
     var body: some View {
         Group {
-            if !keyboardShown {
+            if !hidesWithKeyboard || !keyboardShown {
                 if horizontalSizeClass == .regular {
                     floatingBar
                 } else {
@@ -1062,7 +1065,8 @@ struct TaproomTabBar<Value: Hashable, Action: View>: View {
         }
         .padding(.horizontal, Taproom.margin)
         .padding(.top, 8)
-        .padding(.bottom, 2)
+        // 2pt relies on the home-indicator safe area below; match the 8pt top padding directly above the keyboard.
+        .padding(.bottom, keyboardShown ? 8 : 2)
         // Frosted glass, like the system bars: the page scrolls on underneath it, blurred,
         // with a wash of the page colour so it stays warm. Both the backdrop and top rule
         // extend across bottom and horizontal safe areas (e.g. a trailing navigation rail)

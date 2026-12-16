@@ -94,7 +94,7 @@ struct RootTabs: View {
     @State private var searchRequests = 0
     @State private var router = NotificationRouter.shared
     @State private var unread: NotificationUnread
-    @State private var tabBarHeight: CGFloat = 0
+    @State private var tabBarHeights: [Page: CGFloat] = [:]
     @State private var keyboardHeight: CGFloat = 0
     @State private var bannerHeight: CGFloat = 0
     @State private var bottomBarTracker = TaproomBottomBarTracker.shared
@@ -116,12 +116,22 @@ struct RootTabs: View {
         }
     }
 
+    private var tabBarHeight: CGFloat { tabBarHeights[page] ?? 0 }
+
     private var activePushedBottomBarHeight: CGFloat {
         isTabBarVisible ? 0 : bottomBarTracker.currentHeight
     }
 
+    private var tabBarVisibleOverKeyboard: Bool {
+        page == .discover && isTabBarVisible
+    }
+
     private var bannerBottomOffset: CGFloat {
-        if keyboardHeight > 0 { return keyboardHeight + activePushedBottomBarHeight }
+        // `keyboardHeight` already excludes the bottom safe area (`TaproomKeyboard.visibleHeight`),
+        // and `tabBarHeight` is the bar's own frame height, so summing them avoids double-counting.
+        if keyboardHeight > 0 {
+            return keyboardHeight + (tabBarVisibleOverKeyboard ? tabBarHeight : activePushedBottomBarHeight)
+        }
         return isTabBarVisible ? tabBarHeight : activePushedBottomBarHeight
     }
 
@@ -132,7 +142,7 @@ struct RootTabs: View {
                 NavigationStack(path: $feedPath) {
                     FeedView(model: feed)
                         .safeAreaPadding(.bottom, bannerHeight)
-                        .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+                        .safeAreaInset(edge: .bottom, spacing: 0) { tabBar(for: .feed) }
                         .beerAndBreweryDestinations()
                         .navigationDestination(for: NotificationsRoute.self) { _ in
                             NotificationsView(unread: unread, openCheckin: { await showCheckin($0) }, openFriends: openFriends)
@@ -145,7 +155,7 @@ struct RootTabs: View {
                 NavigationStack(path: $discoverPath) {
                     DiscoverView(model: discover, searchRequests: searchRequests)
                         .safeAreaPadding(.bottom, bannerHeight)
-                        .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+                        .safeAreaInset(edge: .bottom, spacing: 0) { tabBar(for: .discover) }
                         .beerAndBreweryDestinations()
                 }
                 .toolbarVisibility(.hidden, for: .tabBar)
@@ -154,7 +164,7 @@ struct RootTabs: View {
                 NavigationStack(path: $profilePath) {
                     ProfileView(username: username, model: profile) { profilePath.append(ProfileRoute.settings) }
                         .safeAreaPadding(.bottom, bannerHeight)
-                        .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+                        .safeAreaInset(edge: .bottom, spacing: 0) { tabBar(for: .profile) }
                         .beerAndBreweryDestinations()
                 }
                 .toolbarVisibility(.hidden, for: .tabBar)
@@ -343,17 +353,22 @@ extension RootTabs {
         .accessibilityHidden(true)
     }
 
-    private var tabBar: some View {
-        TaproomTabBar(tabs: Self.tabs, selection: page, select: select) {
-            if page != .discover {
+    private func tabBar(for tab: Page) -> some View {
+        TaproomTabBar(
+            tabs: Self.tabs,
+            selection: page,
+            select: select,
+            hidesWithKeyboard: tab != .discover
+        ) {
+            if tab != .discover {
                 TaproomBarAction(title: "Search", systemImage: "magnifyingglass") {
                     page = .discover
                     searchRequests += 1
                 }
-                    .accessibilityHint("Searches for beers and venues")
+                .accessibilityHint("Searches for beers and venues")
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tabBarHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tabBarHeights[tab] = $0 }
     }
 
     /// Opens what a tapped push notification is about: a check-in on the Activity tab, or the
@@ -389,7 +404,11 @@ extension RootTabs {
 
     /// Switches tab; choosing the tab you're on takes its list back to the top.
     private func select(_ p: Page) {
-        guard p == page else { page = p; return }
+        guard p == page else {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            page = p
+            return
+        }
         switch p {
         case .feed: feed.scrollToTop()
         case .profile: profile.scrollToTop()
